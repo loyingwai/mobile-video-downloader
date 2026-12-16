@@ -189,3 +189,29 @@ test('fMP4: a new init segment with other bytes starts a new file', async () => 
   assert.equal(files[0].duration, 4);
   assert.equal(files[1].duration, 4);
 });
+
+test('writes the real length into the MP4 headers instead of "unknown"', async () => {
+  const { setMp4Duration } = await import('../src/core/mp4.js');
+  // Build a minimal moov: mvhd v0 (timescale 90000), one trak with tkhd v0 and mdhd v1 (48000).
+  const box = (type, ...parts) => {
+    const body = parts.reduce((a, b) => new Uint8Array([...a, ...b]), new Uint8Array());
+    const out = new Uint8Array(8 + body.length);
+    new DataView(out.buffer).setUint32(0, out.length);
+    out.set([...type].map((c) => c.charCodeAt(0)), 4);
+    out.set(body, 8);
+    return out;
+  };
+  const u32 = (n) => { const b = new Uint8Array(4); new DataView(b.buffer).setUint32(0, n); return b; };
+  const u64 = (n) => { const b = new Uint8Array(8); new DataView(b.buffer).setBigUint64(0, BigInt(n)); return b; };
+  const mvhd = box('mvhd', u32(0), u32(0), u32(0), u32(90000), u32(0xffffffff), new Uint8Array(80));
+  const tkhd = box('tkhd', u32(0), u32(0), u32(0), u32(1), u32(0), u32(0xffffffff), new Uint8Array(60));
+  const mdhd = box('mdhd', u32(0x01000000), u64(0), u64(0), u32(48000), u64(0xffffffff), u32(0));
+  const init = box('moov', mvhd, box('trak', tkhd, box('mdia', mdhd)));
+  const out = setMp4Duration(init, 2220.5); // 37 minutes 0.5 seconds
+  const dv = new DataView(out.buffer, out.byteOffset);
+  const mvhdAt = 8, tkhdAt = mvhdAt + mvhd.length + 8, mdhdAt = tkhdAt + tkhd.length + 8;
+  assert.equal(dv.getUint32(mvhdAt + 8 + 16), 2220.5 * 90000);
+  assert.equal(dv.getUint32(tkhdAt + 8 + 20), 2220.5 * 90000);
+  assert.equal(Number(dv.getBigUint64(mdhdAt + 8 + 24)), 2220.5 * 48000);
+  assert.equal(new DataView(init.buffer).getUint32(mvhdAt + 8 + 16), 0xffffffff); // the original is unchanged
+});

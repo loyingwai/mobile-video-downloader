@@ -2,7 +2,7 @@
 // records live streams, and assembles the result into one file.
 
 import { parsePlaylist, buildIv, guessContainer } from './m3u8.js';
-import { transmuxTsToMp4, sameBytes } from './mp4.js';
+import { transmuxTsToMp4, sameBytes, setMp4Duration } from './mp4.js';
 
 export class DownloadError extends Error {}
 
@@ -279,7 +279,8 @@ export function assemble({ items, container }, { wantMp4 = true, Transmuxer = nu
       current.parts.push(item.data);
       current.duration += item.segment.duration || 0;
     }
-    return files.map((f) => mp4(f.parts, f.duration));
+    // Sites often write 0 or "unknown" as the length in the init segment, so write the real length.
+    return files.map((f) => mp4([setMp4Duration(f.parts[0], f.duration), ...f.parts.slice(1)], f.duration));
   }
 
   if (container === 'aac') return [{ blob: new Blob(items.map((i) => i.data), { type: 'audio/aac' }), ext: 'aac', duration: total }];

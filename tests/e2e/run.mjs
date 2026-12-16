@@ -132,15 +132,45 @@ await context.route('https://cdn.jsdelivr.net/**', async (route) => {
   await route.fulfill({ status: 200, body, headers: { 'Content-Type': 'application/javascript', 'Access-Control-Allow-Origin': '*' } });
 });
 
+// The length written in the MP4 headers (mvhd, tkhd, mdhd), in seconds.
+// ffprobe works out the length from the fragments, but some players (for example MX Player)
+// show the header length, so a header that says "unknown" (0xFFFFFFFF) looks like 24 hours.
+function headerDurations(buf) {
+  const out = [];
+  let movieScale = 0;
+  const walk = (start, end) => {
+    for (let p = start; p + 8 <= end; ) {
+      const size = buf.readUInt32BE(p);
+      const type = buf.toString('latin1', p + 4, p + 8);
+      if (size < 8) return;
+      const v = buf[p + 8];
+      const at = (off32, off64) => (v ? Number(buf.readBigUInt64BE(p + 8 + off64)) : buf.readUInt32BE(p + 8 + off32));
+      if (type === 'mvhd') { movieScale = buf.readUInt32BE(p + 8 + (v ? 20 : 12)); out.push(['mvhd', at(16, 24) / movieScale]); }
+      if (type === 'tkhd') out.push(['tkhd', at(20, 28) / movieScale]);
+      if (type === 'mdhd') out.push(['mdhd', at(16, 24) / buf.readUInt32BE(p + 8 + (v ? 20 : 12))]);
+      if (['moov', 'trak', 'mdia'].includes(type)) walk(p + 8, p + size);
+      if (type === 'moof') return;
+      p += size;
+    }
+  };
+  walk(0, buf.length);
+  return out;
+}
+
 function probe(file) {
   const json = JSON.parse(
     execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration:stream=codec_type,width,height', '-of', 'json', file]).toString(),
   );
   const errors = execFileSync('ffmpeg', ['-v', 'error', '-i', file, '-f', 'null', '-'], { stdio: ['ignore', 'pipe', 'pipe'] }).toString();
+  const duration = Number(json.format.duration);
+  // A header length that differs from the real length counts as an error, like a decode error.
+  const badHeaders = /\.(mp4|m4a)$/.test(file)
+    ? headerDurations(execFileSync('head', ['-c', '65536', file])).filter(([, d]) => !(Math.abs(d - duration) <= 1))
+    : [];
   return {
-    duration: Number(json.format.duration),
+    duration,
     streams: json.streams.map((s) => (s.codec_type === 'video' ? `video ${s.width}x${s.height}` : s.codec_type)).sort(),
-    decodeErrors: errors.trim(),
+    decodeErrors: [errors.trim(), ...badHeaders.map(([box, d]) => `${box} says ${d.toFixed(1)} s`)].filter(Boolean).join('; '),
   };
 }
 
