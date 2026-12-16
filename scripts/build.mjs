@@ -9,6 +9,7 @@ import { build } from 'esbuild';
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const pkg = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8'));
@@ -45,20 +46,40 @@ async function buildVersion(muxLoader, name) {
 const lite = await buildVersion('mux-cdn.js', 'bookmarklet');
 const full = await buildVersion('mux-bundled.js', 'bookmarklet-full');
 
-// Loader (about 400 characters): short enough to paste into a bookmark on Android.
-// It loads dist/bookmarklet-full.js from jsDelivr, which serves the newest version tag
-// (for example v0.3.0) of the public GitHub repo.
-// ⚠️ jsDelivr only sees a new version after a new tag is pushed, for example:
-//    git tag v0.3.1 && git push origin v0.3.1
-const LOADER_SRC = 'https://cdn.jsdelivr.net/gh/loyingwai/mobile-video-downloader@latest/dist/bookmarklet-full.js';
-const failMsg = 'vdl: 這個網站不准許載入下載器'.replace(/[^\x20-\x7e]/g, (c) => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'));
-const loader =
-  'javascript:(function(){if(window.__svdPanel)return __svdPanel.show();' +
-  "function f(){alert('" + failMsg + "')}" +
-  "try{var s=document.createElement('script');s.src='" + LOADER_SRC + "';s.onerror=f;" +
-  'document.documentElement.appendChild(s)}catch(e){f()}})()';
+// Loader (about 420 characters): short enough to paste into a bookmark on Android.
+// It loads dist/bookmarklet-full.js from jsDelivr at a fixed commit of the public
+// GitHub repo. A commit never changes, so the code the loader runs cannot change either.
+// ⚠️ The loader can only point at a commit that already contains the current
+// dist/bookmarklet-full.js. After changing src/, run: build → commit → build → commit.
+// The second build puts the new commit into dist/loader.txt and dist/install.html.
+function commitWithCurrentFile(file) {
+  const git = (...args) => execFileSync('git', args, { cwd: root }).toString().trim();
+  try {
+    const blob = git('hash-object', file);
+    for (const sha of git('log', '--format=%H', '--', file).split('\n').filter(Boolean)) {
+      try {
+        if (git('rev-parse', `${sha}:${file}`) === blob) return sha;
+      } catch {}
+    }
+  } catch {}
+  return null;
+}
+const sha = commitWithCurrentFile('dist/bookmarklet-full.js');
+let loader;
+if (sha) {
+  const src = `https://cdn.jsdelivr.net/gh/loyingwai/mobile-video-downloader@${sha}/dist/bookmarklet-full.js`;
+  const failMsg = 'vdl: 這個網站不准許載入下載器'.replace(/[^\x20-\x7e]/g, (c) => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'));
+  loader =
+    'javascript:(function(){if(window.__svdPanel)return __svdPanel.show();' +
+    "function f(){alert('" + failMsg + "')}" +
+    "try{var s=document.createElement('script');s.src='" + src + "';s.onerror=f;" +
+    'document.documentElement.appendChild(s)}catch(e){f()}})()';
+  console.log(`loader: ${loader.length} characters, commit ${sha.slice(0, 7)}`);
+} else {
+  loader = '（dist/bookmarklet-full.js 未 commit：請 commit 之後再執行一次 npm run build）';
+  console.warn('⚠️ loader: dist/bookmarklet-full.js is not committed yet. Commit it, then build again.');
+}
 await writeFile(path.join(dist, 'loader.txt'), loader);
-console.log(`loader: ${loader.length} characters`);
 
 const template = await readFile(path.join(root, 'src/install.html'), 'utf8');
 const escapeHtml = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');

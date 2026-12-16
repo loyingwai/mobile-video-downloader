@@ -109,7 +109,7 @@ const context = await browser.newContext({ ...devices['Pixel 7'], acceptDownload
 let cdnRequests = 0;
 let loaderRequests = 0;
 await context.route('https://cdn.jsdelivr.net/**', async (route) => {
-  const isLoader = route.request().url().includes('/gh/loyingwai/mobile-video-downloader@latest/dist/bookmarklet-full.js');
+  const isLoader = /\/gh\/loyingwai\/mobile-video-downloader@[0-9a-f]{40}\/dist\/bookmarklet-full\.js$/.test(route.request().url());
   if (isLoader) loaderRequests++;
   else cdnRequests++;
   const body = await readFile(path.join(root, isLoader ? 'dist/bookmarklet-full.js' : 'node_modules/mux.js/dist/mux-mp4.min.js'));
