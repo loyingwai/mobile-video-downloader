@@ -68,7 +68,7 @@ const sha = commitWithCurrentFile('dist/bookmarklet-full.js');
 let loader;
 if (sha) {
   const src = `https://cdn.jsdelivr.net/gh/loyingwai/mobile-video-downloader@${sha}/dist/bookmarklet-full.js`;
-  const failMsg = 'vdl: 這個網站不准許載入下載器'.replace(/[^\x20-\x7e]/g, (c) => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'));
+  const failMsg = 'vdl: 載入不到下載器（網站禁止或網絡問題）'.replace(/[^\x20-\x7e]/g, (c) => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'));
   loader =
     'javascript:(function(){if(window.__svdPanel)return __svdPanel.show();' +
     "function f(){alert('" + failMsg + "')}" +

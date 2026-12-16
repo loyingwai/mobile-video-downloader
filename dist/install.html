@@ -43,7 +43,7 @@
   </div>
 
   <h2>安裝方法：在 Android 手機貼上書籤代碼</h2>
-  <p>這個書籤是一個「載入器」，只有 417 個字，所以手機的書籤網址欄貼得上。你按書籤時，載入器會從 jsDelivr（一個公開的程式庫網站）載入完整的下載器，再在頁面執行。載入器指向下載器的一個固定版本，所以下載器有新版本時，你要把新的書籤代碼貼到同一個書籤的網址欄。</p>
+  <p>這個書籤是一個「載入器」，只有 453 個字，所以手機的書籤網址欄貼得上。你按書籤時，載入器會從 jsDelivr（一個公開的程式庫網站）載入完整的下載器，再在頁面執行。載入器指向下載器的一個固定版本，所以下載器有新版本時，你要把新的書籤代碼貼到同一個書籤的網址欄。</p>
   <ol>
     <li>按下面的「複製書籤代碼」按鈕。</li>
     <li>在 Chrome 打開任何一個網頁，按右上角的 <code>⋮</code>，再按 <code>☆</code>，把這個網頁加入書籤。</li>
@@ -54,15 +54,15 @@
   <button class="btn copy" data-target="loader-code" data-status="loader-status">複製書籤代碼</button>
   <p class="status" id="loader-status"></p>
   <p><small>如果「複製書籤代碼」按鈕沒有反應，請在下面的方格長按，選「全選」，再選「複製」。</small></p>
-  <textarea id="loader-code" readonly>javascript:(function(){if(window.__svdPanel)return __svdPanel.show();function f(){alert('vdl: \u9019\u500b\u7db2\u7ad9\u4e0d\u51c6\u8a31\u8f09\u5165\u4e0b\u8f09\u5668')}try{var s=document.createElement('script');s.src='https://cdn.jsdelivr.net/gh/loyingwai/mobile-video-downloader@e8f8c4d5d0250ab07e698a872639f3a919fe0245/dist/bookmarklet-full.js';s.onerror=f;document.documentElement.appendChild(s)}catch(e){f()}})()</textarea>
+  <textarea id="loader-code" readonly>javascript:(function(){if(window.__svdPanel)return __svdPanel.show();function f(){alert('vdl: \u8f09\u5165\u4e0d\u5230\u4e0b\u8f09\u5668\uff08\u7db2\u7ad9\u7981\u6b62\u6216\u7db2\u7d61\u554f\u984c\uff09')}try{var s=document.createElement('script');s.src='https://cdn.jsdelivr.net/gh/loyingwai/mobile-video-downloader@e8f8c4d5d0250ab07e698a872639f3a919fe0245/dist/bookmarklet-full.js';s.onerror=f;document.documentElement.appendChild(s)}catch(e){f()}})()</textarea>
   <p class="note">⚠️ 如果你之前已經安裝了舊的書籤（版本 0.1.0 或 0.2.0），請先刪除舊書籤，否則網址列會出現兩個同名的書籤。</p>
   <p>如果你想在電腦 Chrome 安裝，再同步到手機，可以把下面的藍色按鈕拖放到電腦 Chrome 的書籤列。</p>
-  <p><a class="drag" href="javascript:(function(){if(window.__svdPanel)return __svdPanel.show();function f(){alert('vdl: \u9019\u500b\u7db2\u7ad9\u4e0d\u51c6\u8a31\u8f09\u5165\u4e0b\u8f09\u5668')}try{var s=document.createElement('script');s.src='https://cdn.jsdelivr.net/gh/loyingwai/mobile-video-downloader@e8f8c4d5d0250ab07e698a872639f3a919fe0245/dist/bookmarklet-full.js';s.onerror=f;document.documentElement.appendChild(s)}catch(e){f()}})()">vdl 下載影片</a></p>
+  <p><a class="drag" href="javascript:(function(){if(window.__svdPanel)return __svdPanel.show();function f(){alert('vdl: \u8f09\u5165\u4e0d\u5230\u4e0b\u8f09\u5668\uff08\u7db2\u7ad9\u7981\u6b62\u6216\u7db2\u7d61\u554f\u984c\uff09')}try{var s=document.createElement('script');s.src='https://cdn.jsdelivr.net/gh/loyingwai/mobile-video-downloader@e8f8c4d5d0250ab07e698a872639f3a919fe0245/dist/bookmarklet-full.js';s.onerror=f;document.documentElement.appendChild(s)}catch(e){f()}})()">vdl 下載影片</a></p>
   <p class="note drag-msg" hidden>請把藍色按鈕拖放到書籤列，不要直接按。直接按這個按鈕不會安裝書籤。</p>
 
   <details class="card">
     <summary><strong>後備版本：不經 jsDelivr 載入，但是代碼很長</strong></summary>
-    <p>有些網站的安全設定禁止載入其他網站的程式，所以載入器在這些網站會顯示「這個網站不准許載入下載器」。遇到這種網站，你可以改用以下兩個版本，因為這兩個版本的程式已經在書籤代碼內。但是這兩個版本的代碼太長，手機的書籤網址欄貼不上，所以你只能在電腦 Chrome 把按鈕拖放到書籤列，再同步到手機；而且同步有可能失敗。</p>
+    <p>有些網站的安全設定禁止載入其他網站的程式，所以載入器在這些網站會顯示「載入不到下載器（網站禁止或網絡問題）」。遇到這種網站，你可以改用以下兩個版本，因為這兩個版本的程式已經在書籤代碼內。但是這兩個版本的代碼太長，手機的書籤網址欄貼不上，所以你只能在電腦 Chrome 把按鈕拖放到書籤列，再同步到手機；而且同步有可能失敗。</p>
     <ul>
       <li><strong>精簡版（大約 31 KB）</strong>：工具要把影片轉換成 MP4 時，才從 jsDelivr 載入轉換程式；如果網站禁止載入，工具會改為儲存 TS 檔。</li>
       <li><strong>完整版（大約 96 KB）</strong>：代碼包含轉換程式，所以在任何網站都可以轉換成 MP4。</li>

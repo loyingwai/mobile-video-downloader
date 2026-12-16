@@ -31,7 +31,7 @@ Android 版 Chrome 不支援擴充功能（2026 年 12 月仍然如此），所�
 
 | 版本 | 檔案 | 大小 | 分別 |
 |---|---|---|---|
-| 載入器（建議） | `dist/loader.txt` | 417 個字 | 書籤只負責從 jsDelivr 載入某一個固定 commit 的 `dist/bookmarklet-full.js`，再在頁面執行。因為 commit 建立後不會再改變，所以載入器執行的程式也不會被人替換。⚠️ 這個做法需要 repo 是公開的，因為 jsDelivr 讀取不到私人 repo 的檔案。如果網站的安全設定禁止載入 jsDelivr 的程式，載入器會顯示「這個網站不准許載入下載器」，整個工具都不會運作。 |
+| 載入器（建議） | `dist/loader.txt` | 453 個字 | 書籤只負責從 jsDelivr 載入某一個固定 commit 的 `dist/bookmarklet-full.js`，再在頁面執行。因為 commit 建立後不會再改變，所以載入器執行的程式也不會被人替換。⚠️ 這個做法需要 repo 是公開的，因為 jsDelivr 讀取不到私人 repo 的檔案。如果網站的安全設定禁止載入 jsDelivr 的程式，載入器會顯示「載入不到下載器（網站禁止或網絡問題）」，整個工具都不會運作。repo 未公開時，載入器也會顯示同一句提示，因為 jsDelivr 讀取不到私人 repo 的檔案。 |
 | 精簡版 | `dist/bookmarklet.txt` | 大約 31 KB | 工具要把 TS 轉換成 MP4 時，才從 jsDelivr 載入 mux.js。瀏覽器會用 SRI 雜湊值核對這個檔案，即是如果 jsDelivr 上的檔案被人改動過，瀏覽器就會拒絕執行。如果網站的安全設定禁止載入 jsDelivr 的程式，工具會改為儲存 TS 檔，並在面板說明原因。 |
 | 完整版 | `dist/bookmarklet-full.txt` | 大約 96 KB | mux.js 已經在書籤代碼內，所以在任何網站都可以轉換成 MP4。但是代碼很長，第一次安裝時未能由電腦 Chrome 同步到手機。 |
 

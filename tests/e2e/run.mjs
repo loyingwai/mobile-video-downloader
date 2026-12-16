@@ -335,7 +335,7 @@ if (BUILD === 'loader') {
   const d = await dialog;
   const message = d.message();
   await d.dismiss();
-  check('loader tells the user when the site blocks jsDelivr', message.includes('不准許載入下載器'), message);
+  check('loader tells the user when the site blocks jsDelivr', message.includes('載入不到下載器'), message);
   await p.close();
 }
 
