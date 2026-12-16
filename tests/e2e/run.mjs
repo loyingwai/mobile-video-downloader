@@ -86,7 +86,7 @@ const PAGE_HTML = `<!DOCTYPE html><html><head><meta charset="utf-8">
 <video src="${CDN}/media/stream-video" preload="none" muted></video>
 <script>
 // Simulates a video player that loads playlists from the CDN.
-const urls = ['master/master.m3u8','aes/index.m3u8','fmp4/index.m3u8','sepaudio/master.m3u8','disc/index.m3u8','drm/index.m3u8','live/index.m3u8','clip.mkv'];
+const urls = ['master/master.m3u8','aes/index.m3u8','fmp4/index.m3u8','sepaudio/master.m3u8','disc/index.m3u8','disc2/index.m3u8','drm/index.m3u8','live/index.m3u8','clip.mkv'];
 // Like a site whose router cancels every link click on the page.
 // The panel's download links must still work.
 document.addEventListener('click', (e) => { if (e.target.closest && e.target.closest('a')) { e.preventDefault(); window.blockedClicks = (window.blockedClicks || 0) + 1; } }, true);
@@ -326,6 +326,26 @@ for (const wantMp4 of [true, false]) {
   const [file] = await downloadAll(p, 1);
   const info = file && probe(file);
   check('discontinuity → one continuous 12 s MP4', info && near(info.duration, 12, 1) && !info.decodeErrors, JSON.stringify(info));
+  await p.close();
+}
+
+// --- Discontinuity with a codec change (a pre-roll ad with other settings) ---
+{
+  const p = await openPanel();
+  await loadUrl(p, `${CDN}/disc2/index.m3u8`);
+  const files = (await downloadAll(p, 2)).sort();
+  const infos = files.map((f) => ({ f: path.basename(f), ...probe(f) }));
+  const [ad, main] = infos;
+  check(
+    'codec change → part1 (ad) + part2 (main), both playable',
+    infos.length === 2 &&
+      /_part1\.mp4$/.test(ad.f) && /_part2\.mp4$/.test(main.f) &&
+      ad.streams.includes('video 640x360') && near(ad.duration, 10, 1) && !ad.decodeErrors &&
+      main.streams.includes('video 1280x720') && near(main.duration, 20, 1) && !main.decodeErrors,
+    JSON.stringify(infos),
+  );
+  const log = await p.locator('#svd-host').evaluate((el) => el.shadowRoot.textContent);
+  check('explains why the video became 2 files', /分成 2 個檔案/.test(log), '');
   await p.close();
 }
 

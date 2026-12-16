@@ -491,11 +491,17 @@ class Panel {
       stats.textContent = '下載完成，正在合併檔案…';
       const Transmuxer = await muxPromise;
       const files = [];
-      const v = assemble(videoResult, { wantMp4, Transmuxer, onLog: addLog });
-      files.push({ ...v, name: `${base}${audioResult ? '_video' : ''}.${v.ext}` });
+      const name = (list, i, kind) => `${base}${kind}${list.length > 1 ? `_part${i + 1}` : ''}`;
+      const videos = assemble(videoResult, { wantMp4, Transmuxer, onLog: addLog });
+      videos.forEach((v, i) => files.push({ ...v, name: `${name(videos, i, audioResult ? '_video' : '')}.${v.ext}` }));
       if (audioResult) {
-        const a = assemble(audioResult, { wantMp4, Transmuxer, isAudio: true, onLog: addLog });
-        files.push({ ...a, name: `${base}_audio.${a.ext}` });
+        const audios = assemble(audioResult, { wantMp4, Transmuxer, isAudio: true, onLog: addLog });
+        audios.forEach((a, i) => files.push({ ...a, name: `${name(audios, i, '_audio')}.${a.ext}` }));
+      }
+      if (files.length > (audioResult ? 2 : 1)) {
+        addLog(
+          `這條影片中途轉換了編碼設定（例如解像度不同），通常是因為開頭或中間插入了廣告。一個 MP4 檔只能記錄一套編碼設定，所以工具把影片分成 ${files.length} 個檔案儲存，每個檔案都可以完整播放。正片通常是最長的那一個檔案。`,
+        );
       }
       this.active = null;
       this.renderDone(files, log, back);
@@ -601,7 +607,7 @@ class Panel {
         h(
           'div',
           { class: 'file' },
-          h('span', { class: 'name' }, `${f.name}（${formatBytes(f.blob.size)}）`),
+          h('span', { class: 'name' }, `${f.name}（${f.duration ? `${formatDuration(f.duration)} · ` : ''}${formatBytes(f.blob.size)}）`),
           links[i],
           shareButtons[i],
         ),

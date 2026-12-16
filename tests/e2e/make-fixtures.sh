@@ -48,6 +48,24 @@ done
   echo '#EXT-X-ENDLIST'
 } > "$OUT/disc/index.m3u8"
 
+# 5b. Discontinuity where the codec settings change, like a pre-roll ad:
+#     a 10 s 640x360 baseline 25 fps 44.1 kHz "ad", then 20 s of 1280x720 high 30 fps 48 kHz video.
+#     One MP4 file can hold only one set of settings, so the tool must save two files.
+mkdir -p "$OUT/disc2"
+ffmpeg -loglevel error -f lavfi -i "testsrc2=size=640x360:rate=25:duration=10" -f lavfi -i "sine=frequency=880:sample_rate=44100:duration=10" \
+  -c:v libx264 -profile:v baseline -preset ultrafast -g 50 -keyint_min 50 -sc_threshold 0 -c:a aac -b:a 64k -ar 44100 \
+  -f hls -hls_time 2 -hls_playlist_type vod -hls_segment_filename "$OUT/disc2/ad%03d.ts" "$OUT/disc2/ad.m3u8"
+ffmpeg -loglevel error -f lavfi -i "testsrc=size=1280x720:rate=30:duration=20" -f lavfi -i "sine=frequency=330:sample_rate=48000:duration=20" \
+  -c:v libx264 -profile:v high -pix_fmt yuv420p -preset ultrafast -g 60 -keyint_min 60 -sc_threshold 0 -c:a aac -b:a 96k -ar 48000 \
+  -f hls -hls_time 2 -hls_playlist_type vod -hls_segment_filename "$OUT/disc2/main%03d.ts" "$OUT/disc2/main.m3u8"
+{
+  echo '#EXTM3U'; echo '#EXT-X-VERSION:3'; echo '#EXT-X-TARGETDURATION:2'; echo '#EXT-X-MEDIA-SEQUENCE:0'
+  grep -v -E '^#EXT(M3U|-X-VERSION|-X-TARGETDURATION|-X-MEDIA-SEQUENCE|-X-PLAYLIST-TYPE|-X-ENDLIST)' "$OUT/disc2/ad.m3u8"
+  echo '#EXT-X-DISCONTINUITY'
+  grep -v -E '^#EXT(M3U|-X-VERSION|-X-TARGETDURATION|-X-MEDIA-SEQUENCE|-X-PLAYLIST-TYPE|-X-ENDLIST)' "$OUT/disc2/main.m3u8"
+  echo '#EXT-X-ENDLIST'
+} > "$OUT/disc2/index.m3u8"
+
 # 6. DRM playlist (only the playlist; the tool must refuse it before downloading).
 mkdir -p "$OUT/drm"
 cat > "$OUT/drm/index.m3u8" <<'EOF'

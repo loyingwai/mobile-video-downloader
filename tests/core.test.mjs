@@ -140,7 +140,7 @@ s2.aac
   const progress = [];
   const dl = new MediaDownloader({ fetcher, playlistUrl: 'https://e.com/a.m3u8', media, concurrency: 3, onProgress: (p) => progress.push(p) });
   const result = await dl.download();
-  const out = assemble(result);
+  const [out] = assemble(result);
   assert.equal(out.ext, 'aac');
   const bytes = new Uint8Array(await out.blob.arrayBuffer());
   assert.deepEqual([...bytes], [...plain[0], ...plain[1], ...plain[2]]);
@@ -157,7 +157,7 @@ test('retries a failed segment', async () => {
     return new Response(new Uint8Array([7]));
   };
   const dl = new MediaDownloader({ fetcher, playlistUrl: 'https://e.com/p.m3u8', media, retries: 2 });
-  const out = assemble(await dl.download());
+  const [out] = assemble(await dl.download());
   assert.equal(out.ext, 'mp3');
   assert.equal(tries, 2);
 });
@@ -170,4 +170,22 @@ test('detects MKV files and names them .mkv', () => {
   assert.deepEqual(fileTypeFor('https://e.com/play?id=3', 'video/webm; codecs=vp9'), { ext: 'webm', mime: 'video/webm' });
   assert.deepEqual(fileTypeFor('https://e.com/clip.mp4', null), { ext: 'mp4', mime: 'video/mp4' });
   assert.deepEqual(fileTypeFor('https://e.com/play?id=3', ''), { ext: 'mp4', mime: 'video/mp4' });
+});
+
+test('fMP4: a new init segment with other bytes starts a new file', async () => {
+  const seg = (d, disc = false) => ({ duration: d, discontinuity: disc });
+  const initA = { id: 'a', data: new Uint8Array([1, 1]) };
+  const initA2 = { id: 'a2', data: new Uint8Array([1, 1]) }; // same bytes, other URL
+  const initB = { id: 'b', data: new Uint8Array([2, 2, 2]) };
+  const items = [
+    { init: initA, data: new Uint8Array([10]), segment: seg(2) },
+    { init: initA2, data: new Uint8Array([11]), segment: seg(2, true) },
+    { init: initB, data: new Uint8Array([20]), segment: seg(4, true) },
+  ];
+  const files = assemble({ items, container: 'fmp4' });
+  assert.equal(files.length, 2);
+  assert.deepEqual([...new Uint8Array(await files[0].blob.arrayBuffer())], [1, 1, 10, 11]);
+  assert.deepEqual([...new Uint8Array(await files[1].blob.arrayBuffer())], [2, 2, 2, 20]);
+  assert.equal(files[0].duration, 4);
+  assert.equal(files[1].duration, 4);
 });

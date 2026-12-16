@@ -2,7 +2,7 @@
 // records live streams, and assembles the result into one file.
 
 import { parsePlaylist, buildIv, guessContainer } from './m3u8.js';
-import { transmuxTsToMp4 } from './mp4.js';
+import { transmuxTsToMp4, sameBytes } from './mp4.js';
 
 export class DownloadError extends Error {}
 
@@ -249,7 +249,10 @@ export class MediaDownloader {
 }
 
 /**
- * Turn downloaded pieces into one Blob.
+ * Turn downloaded pieces into files.
+ * Returns an array of { blob, ext, duration }: usually one file, but a video whose
+ * codec settings change midway (for example an inserted ad) becomes several files,
+ * because one MP4 file can only hold one set of settings.
  * container: 'ts' | 'fmp4' | 'aac' | 'mp3'
  * wantMp4: convert MPEG-TS into MP4 (needed by most Android gallery apps).
  * Transmuxer: mux.js's Transmuxer class; without it, TS stays TS.
@@ -257,37 +260,41 @@ export class MediaDownloader {
  */
 export function assemble({ items, container }, { wantMp4 = true, Transmuxer = null, isAudio = false, onLog = () => {} } = {}) {
   if (!items.length) throw new DownloadError('沒有下載到任何片段，所以沒有檔案可以儲存。');
+  const mp4 = (parts, duration) =>
+    isAudio
+      ? { blob: new Blob(parts, { type: 'audio/mp4' }), ext: 'm4a', duration }
+      : { blob: new Blob(parts, { type: 'video/mp4' }), ext: 'mp4', duration };
+  const total = items.reduce((sum, i) => sum + (i.segment.duration || 0), 0);
 
   if (container === 'fmp4') {
-    const parts = [];
-    let lastInit = null;
+    // A new EXT-X-MAP with different bytes means new codec settings: start a new file.
+    const files = [];
+    let current = null;
     for (const item of items) {
-      if (item.init && item.init.id !== lastInit) {
-        parts.push(item.init.data);
-        lastInit = item.init.id;
+      if (item.init && (!current || !sameBytes(item.init.data, current.init))) {
+        current = { init: item.init.data, parts: [item.init.data], duration: 0 };
+        files.push(current);
       }
-      parts.push(item.data);
+      if (!current) continue; // fMP4 media data without an init segment cannot play
+      current.parts.push(item.data);
+      current.duration += item.segment.duration || 0;
     }
-    return isAudio
-      ? { blob: new Blob(parts, { type: 'audio/mp4' }), ext: 'm4a' }
-      : { blob: new Blob(parts, { type: 'video/mp4' }), ext: 'mp4' };
+    return files.map((f) => mp4(f.parts, f.duration));
   }
 
-  if (container === 'aac') return { blob: new Blob(items.map((i) => i.data), { type: 'audio/aac' }), ext: 'aac' };
-  if (container === 'mp3') return { blob: new Blob(items.map((i) => i.data), { type: 'audio/mpeg' }), ext: 'mp3' };
+  if (container === 'aac') return [{ blob: new Blob(items.map((i) => i.data), { type: 'audio/aac' }), ext: 'aac', duration: total }];
+  if (container === 'mp3') return [{ blob: new Blob(items.map((i) => i.data), { type: 'audio/mpeg' }), ext: 'mp3', duration: total }];
 
   if (wantMp4 && Transmuxer) {
     try {
-      const parts = transmuxTsToMp4(items, Transmuxer);
-      if (parts) {
-        return isAudio
-          ? { blob: new Blob(parts, { type: 'audio/mp4' }), ext: 'm4a' }
-          : { blob: new Blob(parts, { type: 'video/mp4' }), ext: 'mp4' };
-      }
+      const files = transmuxTsToMp4(items, Transmuxer);
+      if (files) return files.map((f) => mp4(f.parts, f.duration));
       onLog('轉換成 MP4 失敗，所以改為儲存原本的 TS 檔。');
     } catch (err) {
       onLog(`轉換成 MP4 失敗（${err.message}），所以改為儲存原本的 TS 檔。`);
     }
   }
-  return { blob: new Blob(items.map((i) => i.data), { type: 'video/mp2t' }), ext: 'ts' };
+  // TS carries its codec settings inside the stream, so one TS file can hold an ad
+  // and the main video even when their settings differ.
+  return [{ blob: new Blob(items.map((i) => i.data), { type: 'video/mp2t' }), ext: 'ts', duration: total }];
 }
