@@ -93,20 +93,26 @@ const page = http.createServer((req, res) => res.writeHead(200, { 'Content-Type'
 await new Promise((r) => cdn.listen(8602, '127.0.0.1', r));
 await new Promise((r) => page.listen(8601, '127.0.0.1', r));
 
-// BUILD=lite (default) tests dist/bookmarklet.txt; BUILD=full tests dist/bookmarklet-full.txt.
-const BUILD = process.env.BUILD === 'full' ? 'full' : 'lite';
+// BUILD=lite (default) tests dist/bookmarklet.txt, BUILD=full tests dist/bookmarklet-full.txt,
+// BUILD=loader tests dist/loader.txt (which loads dist/bookmarklet-full.js from jsDelivr).
+const BUILDS = { lite: 'dist/bookmarklet.txt', full: 'dist/bookmarklet-full.txt', loader: 'dist/loader.txt' };
+const BUILD = BUILDS[process.env.BUILD] ? process.env.BUILD : 'lite';
 console.log(`Testing the ${BUILD} build\n`);
-const bookmarklet = await readFile(path.join(root, BUILD === 'full' ? 'dist/bookmarklet-full.txt' : 'dist/bookmarklet.txt'), 'utf8');
+const bookmarklet = await readFile(path.join(root, BUILDS[BUILD]), 'utf8');
 // Chromium needs a UTF-8 locale for Chinese file names. Android always has one.
 const browser = await chromium.launch({ env: { ...process.env, LANG: 'C.UTF-8', LC_ALL: 'C.UTF-8' } });
 const context = await browser.newContext({ ...devices['Pixel 7'], acceptDownloads: true });
 // The test machine reaches the internet only through a proxy that Chromium does not use,
 // so jsDelivr's copy of mux.js is served from node_modules. The file is identical
 // (checked with cmp), and the bookmarklet still checks its SRI hash.
+// The loader's /gh/ request gets dist/bookmarklet-full.js, as jsDelivr serves it from the repo.
 let cdnRequests = 0;
+let loaderRequests = 0;
 await context.route('https://cdn.jsdelivr.net/**', async (route) => {
-  cdnRequests++;
-  const body = await readFile(path.join(root, 'node_modules/mux.js/dist/mux-mp4.min.js'));
+  const isLoader = route.request().url().includes('/gh/loyingwai/mobile-video-downloader@latest/dist/bookmarklet-full.js');
+  if (isLoader) loaderRequests++;
+  else cdnRequests++;
+  const body = await readFile(path.join(root, isLoader ? 'dist/bookmarklet-full.js' : 'node_modules/mux.js/dist/mux-mp4.min.js'));
   await route.fulfill({ status: 200, body, headers: { 'Content-Type': 'application/javascript', 'Access-Control-Allow-Origin': '*' } });
 });
 
@@ -313,6 +319,23 @@ if (BUILD === 'lite') {
     file?.endsWith('.ts') && near(info.duration, 12) && /TS/.test(log),
     `${file && path.basename(file)} | ${log.trim()}`,
   );
+  await p.close();
+}
+
+// --- Loader: jsDelivr blocked ---
+if (BUILD === 'loader') {
+  check('loader fetched the downloader from jsDelivr', loaderRequests > 0 && cdnRequests === 0, `${loaderRequests} loader requests, ${cdnRequests} mux requests`);
+  const p = await context.newPage();
+  await p.route('https://cdn.jsdelivr.net/**', (route) => route.abort('blockedbyclient'));
+  await p.goto(`${PAGE}/`);
+  const dialog = p.waitForEvent('dialog', { timeout: 10000 });
+  await p.evaluate((u) => {
+    location.href = u;
+  }, bookmarklet);
+  const d = await dialog;
+  const message = d.message();
+  await d.dismiss();
+  check('loader tells the user when the site blocks jsDelivr', message.includes('不准許載入下載器'), message);
   await p.close();
 }
 

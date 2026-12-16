@@ -45,11 +45,29 @@ async function buildVersion(muxLoader, name) {
 const lite = await buildVersion('mux-cdn.js', 'bookmarklet');
 const full = await buildVersion('mux-bundled.js', 'bookmarklet-full');
 
+// Loader (about 400 characters): short enough to paste into a bookmark on Android.
+// It loads dist/bookmarklet-full.js from jsDelivr, which serves the newest version tag
+// (for example v0.3.0) of the public GitHub repo.
+// ⚠️ jsDelivr only sees a new version after a new tag is pushed, for example:
+//    git tag v0.3.1 && git push origin v0.3.1
+const LOADER_SRC = 'https://cdn.jsdelivr.net/gh/loyingwai/mobile-video-downloader@latest/dist/bookmarklet-full.js';
+const failMsg = 'vdl: 這個網站不准許載入下載器'.replace(/[^\x20-\x7e]/g, (c) => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'));
+const loader =
+  'javascript:(function(){if(window.__svdPanel)return __svdPanel.show();' +
+  "function f(){alert('" + failMsg + "')}" +
+  "try{var s=document.createElement('script');s.src='" + LOADER_SRC + "';s.onerror=f;" +
+  'document.documentElement.appendChild(s)}catch(e){f()}})()';
+await writeFile(path.join(dist, 'loader.txt'), loader);
+console.log(`loader: ${loader.length} characters`);
+
 const template = await readFile(path.join(root, 'src/install.html'), 'utf8');
 const escapeHtml = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const kb = (s) => (s.length / 1024).toFixed(0);
 const html = template
   .replaceAll('__VERSION__', pkg.version)
+  .replaceAll('__LOADER_HREF__', escapeHtml(loader))
+  .replaceAll('__LOADER_TEXT__', escapeHtml(loader))
+  .replaceAll('__LOADER_LEN__', String(loader.length))
   .replaceAll('__LITE_HREF__', escapeHtml(lite))
   .replaceAll('__LITE_TEXT__', escapeHtml(lite))
   .replaceAll('__LITE_KB__', kb(lite))
