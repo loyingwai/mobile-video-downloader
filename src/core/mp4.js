@@ -1,16 +1,17 @@
 // Converts MPEG-TS segments into one fragmented MP4 without re-encoding.
-// Uses the transmuxer from mux.js (Apache-2.0), which supports H.264 video and AAC audio.
-
-import { Transmuxer } from 'mux.js/lib/mp4/transmuxer.js';
+// Uses the Transmuxer class from mux.js (Apache-2.0), which supports H.264 video and AAC audio.
+// The caller passes the class in: the full build bundles it, the lite build loads it
+// from jsDelivr only when a conversion is needed (see src/bookmarklet/mux-*.js).
 
 const ONE_SECOND_IN_TS = 90000;
 
 /**
  * items: [{ data: Uint8Array, segment: { duration, discontinuity } }] in playback order.
+ * Transmuxer: mux.js's mp4 Transmuxer class.
  * Returns an array of Uint8Array parts (init segment first), or null when the
  * conversion lost data (for example HEVC video, which mux.js cannot read).
  */
-export function transmuxTsToMp4(items) {
+export function transmuxTsToMp4(items, Transmuxer) {
   const parts = [];
   let init = null;
   let transmuxer = null;

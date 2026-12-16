@@ -252,9 +252,10 @@ export class MediaDownloader {
  * Turn downloaded pieces into one Blob.
  * container: 'ts' | 'fmp4' | 'aac' | 'mp3'
  * wantMp4: convert MPEG-TS into MP4 (needed by most Android gallery apps).
+ * Transmuxer: mux.js's Transmuxer class; without it, TS stays TS.
  * isAudio: the pieces belong to a separate audio track.
  */
-export function assemble({ items, container }, { wantMp4 = true, isAudio = false, onLog = () => {} } = {}) {
+export function assemble({ items, container }, { wantMp4 = true, Transmuxer = null, isAudio = false, onLog = () => {} } = {}) {
   if (!items.length) throw new DownloadError('沒有下載到任何片段，所以沒有檔案可以儲存。');
 
   if (container === 'fmp4') {
@@ -275,9 +276,9 @@ export function assemble({ items, container }, { wantMp4 = true, isAudio = false
   if (container === 'aac') return { blob: new Blob(items.map((i) => i.data), { type: 'audio/aac' }), ext: 'aac' };
   if (container === 'mp3') return { blob: new Blob(items.map((i) => i.data), { type: 'audio/mpeg' }), ext: 'mp3' };
 
-  if (wantMp4) {
+  if (wantMp4 && Transmuxer) {
     try {
-      const parts = transmuxTsToMp4(items);
+      const parts = transmuxTsToMp4(items, Transmuxer);
       if (parts) {
         return isAudio
           ? { blob: new Blob(parts, { type: 'audio/mp4' }), ext: 'm4a' }

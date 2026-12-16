@@ -1,13 +1,13 @@
 {
   "name": "mobile-video-downloader",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "Bookmarklet that downloads HLS (m3u8) streaming videos in Android Chrome.",
   "type": "module",
   "scripts": {
     "build": "node scripts/build.mjs",
     "test": "node --test tests/*.test.mjs",
-    "test:e2e": "node scripts/build.mjs && node tests/e2e/run.mjs"
+    "test:e2e": "node scripts/build.mjs && node tests/e2e/run.mjs && BUILD=full node tests/e2e/run.mjs"
   },
   "devDependencies": {
     "esbuild": "^0.28.2",

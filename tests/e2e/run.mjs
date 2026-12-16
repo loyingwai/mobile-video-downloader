@@ -83,6 +83,8 @@ const PAGE_HTML = `<!DOCTYPE html><html><head><meta charset="utf-8">
 <script>
 // Simulates a video player that loads playlists from the CDN.
 const urls = ['master/master.m3u8','aes/index.m3u8','fmp4/index.m3u8','sepaudio/master.m3u8','disc/index.m3u8','drm/index.m3u8','live/index.m3u8'];
+// Like a site that uses RequireJS: mux.js must still load as window.muxjs.
+window.define = function () {}; window.define.amd = {};
 window.ready = Promise.all(urls.map(u => fetch('${CDN}/' + u).then(r => r.text())));
 window.loadLater = () => fetch('${CDN}/master/stream-no-extension').then(r => r.text());
 </script></body></html>`;
@@ -91,10 +93,22 @@ const page = http.createServer((req, res) => res.writeHead(200, { 'Content-Type'
 await new Promise((r) => cdn.listen(8602, '127.0.0.1', r));
 await new Promise((r) => page.listen(8601, '127.0.0.1', r));
 
-const bookmarklet = await readFile(path.join(root, 'dist/bookmarklet.txt'), 'utf8');
+// BUILD=lite (default) tests dist/bookmarklet.txt; BUILD=full tests dist/bookmarklet-full.txt.
+const BUILD = process.env.BUILD === 'full' ? 'full' : 'lite';
+console.log(`Testing the ${BUILD} build\n`);
+const bookmarklet = await readFile(path.join(root, BUILD === 'full' ? 'dist/bookmarklet-full.txt' : 'dist/bookmarklet.txt'), 'utf8');
 // Chromium needs a UTF-8 locale for Chinese file names. Android always has one.
 const browser = await chromium.launch({ env: { ...process.env, LANG: 'C.UTF-8', LC_ALL: 'C.UTF-8' } });
 const context = await browser.newContext({ ...devices['Pixel 7'], acceptDownloads: true });
+// The test machine reaches the internet only through a proxy that Chromium does not use,
+// so jsDelivr's copy of mux.js is served from node_modules. The file is identical
+// (checked with cmp), and the bookmarklet still checks its SRI hash.
+let cdnRequests = 0;
+await context.route('https://cdn.jsdelivr.net/**', async (route) => {
+  cdnRequests++;
+  const body = await readFile(path.join(root, 'node_modules/mux.js/dist/mux-mp4.min.js'));
+  await route.fulfill({ status: 200, body, headers: { 'Content-Type': 'application/javascript', 'Access-Control-Allow-Origin': '*' } });
+});
 
 function probe(file) {
   const json = JSON.parse(
@@ -282,6 +296,23 @@ for (const wantMp4 of [true, false]) {
   });
   const info = file && probe(file);
   check('live stream → records until stopped', info && info.duration >= 8 && info.streams.length === 2, JSON.stringify(info));
+  await p.close();
+}
+
+// --- Lite build: jsDelivr blocked (like a site whose security settings block other hosts) ---
+if (BUILD === 'lite') {
+  check('lite build loaded mux.js from jsDelivr', cdnRequests > 0, `${cdnRequests} requests`);
+  const p = await openPanel();
+  await p.route('https://cdn.jsdelivr.net/**', (route) => route.abort('blockedbyclient'));
+  await loadUrl(p, `${CDN}/aes/index.m3u8`);
+  const [file] = await downloadAll(p, 1);
+  const info = file && probe(file);
+  const log = await p.locator('#svd-host .log').innerText();
+  check(
+    'lite build saves TS when jsDelivr is blocked, and says why',
+    file?.endsWith('.ts') && near(info.duration, 12) && /TS/.test(log),
+    `${file && path.basename(file)} | ${log.trim()}`,
+  );
   await p.close();
 }
 

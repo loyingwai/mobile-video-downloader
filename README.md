@@ -4,12 +4,12 @@
 
 這是一個書籤小程式（bookmarklet），即是一個以 `javascript:` 開頭的 Chrome 書籤。你在影片頁面打開這個書籤，頁面底部就會彈出下載面板。面板會列出頁面載入了的串流影片，讓你揀畫質，然後把影片儲存成一個 MP4 檔案。功能參考了瀏覽器擴充功能 HLS Downloader。
 
-建立者：Lo Sir（由 Claude Code 協助編寫），2026-12-16。
+建立者：Lo Sir（由 Claude Code 協助編寫），2026-12-16。目前版本：0.2.0。
 
 ## 三個提醒
 
 1. **這個工具只可以下載沒有 DRM 保護的影片。** DRM 是版權加密，例如 Netflix、Disney+ 和 YouTube 付費內容都有 DRM。工具遇到 DRM 會停止，並顯示原因；工具不會嘗試破解 DRM。
-2. **書籤代碼改了之後，手機上的書籤要重新安裝。** 修改 `src/` 內的程式後，要執行 `npm run build`，再按 `dist/install.html` 的步驟重新建立書籤，因為書籤保存的是整份代碼，不會自動更新。
+2. **書籤代碼改了之後，手機上的書籤要重新安裝。** 修改 `src/` 內的程式後，要執行 `npm run build`，再按 `dist/install.html` 的步驟重新建立書籤，因為書籤保存的是整份代碼，不會自動更新。⚠️ 如果你改了 mux.js 的版本，也要同步更新 `src/bookmarklet/mux-cdn.js` 內的 `MUX_URL` 和 `MUX_INTEGRITY`，否則精簡版會載入不到轉換程式。
 3. **工具先把整條影片存在手機記憶體，然後才儲存成檔案。** 所以影片超過 1.5 GB 時，Chrome 分頁有可能當機。
 
 ## 依賴
@@ -18,12 +18,21 @@
 |---|---|
 | Node.js 18 或以上 | 執行 build script 和測試。 |
 | esbuild（npm） | 把 `src/` 的程式打包成一段書籤代碼。目的：書籤只能保存一段代碼，不能載入多個檔案。 |
-| mux.js 6.3.0（npm，Apache-2.0） | 把 TS 片段轉換成 MP4，不重新編碼。目的：Android 相簿 App 多數播放不到 TS 檔，但是可以播放 MP4。 |
+| mux.js 6.3.0（npm，Apache-2.0） | 把 TS 片段轉換成 MP4，不重新編碼。目的：Android 相簿 App 多數播放不到 TS 檔，但是可以播放 MP4。完整版把 mux.js 打包進書籤；精簡版在轉換時才從 jsDelivr 載入 mux.js。 |
 | ffmpeg 和 Playwright | 只有端對端測試需要。ffmpeg 產生測試影片，Playwright 用 Chromium 模擬 Android 手機執行書籤。 |
 
 ## 為甚麼是書籤，而不是擴充功能？
 
 Android 版 Chrome 不支援擴充功能（2026 年 12 月仍然如此），所以 HLS Downloader 這類擴充功能在 Android Chrome 裝不到。書籤小程式可以在 Android Chrome 執行，所以這個工具做成書籤。
+
+## 精簡版和完整版
+
+`npm run build` 會產生兩個版本的書籤代碼。我建議先用精簡版，因為完整版大約有 96 KB，第一次安裝時未能由電腦 Chrome 同步到手機。
+
+| 版本 | 檔案 | 大小 | 分別 |
+|---|---|---|---|
+| 精簡版（建議） | `dist/bookmarklet.txt` | 大約 31 KB | 工具要把 TS 轉換成 MP4 時，才從 jsDelivr 載入 mux.js。瀏覽器會用 SRI 雜湊值核對這個檔案，即是如果 jsDelivr 上的檔案被人改動過，瀏覽器就會拒絕執行。如果網站的安全設定禁止載入 jsDelivr 的程式，工具會改為儲存 TS 檔，並在面板說明原因。 |
+| 完整版 | `dist/bookmarklet-full.txt` | 大約 96 KB | mux.js 已經在書籤代碼內，所以在任何網站都可以轉換成 MP4。但是代碼很長，有可能同步不到手機。 |
 
 ## 安裝
 
@@ -37,7 +46,7 @@ Android 版 Chrome 不支援擴充功能（2026 年 12 月仍然如此），所�
    npm run build
    ```
 
-2. 用手機或電腦打開 `dist/install.html`，按頁面上的步驟建立書籤。安裝頁有兩個方法：在手機直接貼上書籤代碼，或者在電腦 Chrome 拖放書籤，再同步到手機。
+2. 用手機或電腦打開 `dist/install.html`，按頁面上的步驟建立書籤。安裝頁有兩個方法：在手機直接貼上書籤代碼，或者在電腦 Chrome 拖放書籤，再同步到手機。安裝頁先列出精簡版，完整版放在頁面下方的摺疊區。
 
 ## 使用
 
@@ -51,7 +60,7 @@ Android 版 Chrome 不支援擴充功能（2026 年 12 月仍然如此），所�
 |---|---|
 | HLS 主清單（多個畫質） | 支援。面板會列出每個畫質，讓你揀。 |
 | AES-128 加密 | 支援。工具會自動下載金鑰並解密。 |
-| TS 片段 | 支援。工具預設轉換成 MP4；如果轉換失敗（例如影片是 HEVC 編碼），工具會改為儲存 TS 檔。 |
+| TS 片段 | 支援。工具預設轉換成 MP4；如果轉換失敗（例如影片是 HEVC 編碼，或者精簡版載入不到 mux.js），工具會改為儲存 TS 檔。 |
 | fMP4 片段 | 支援。工具直接合併成 MP4。 |
 | 直播 | 支援。工具會一直錄影，直到你按「停止並儲存」。 |
 | 插入了廣告的影片（`#EXT-X-DISCONTINUITY`） | 支援。工具會把每一段接駁成一條連續的影片。 |
@@ -64,7 +73,7 @@ Android 版 Chrome 不支援擴充功能（2026 年 12 月仍然如此），所�
 
 - 如果影片播放器放在另一個網站的框架（iframe）內，工具讀取不到播放器載入的影片。面板會列出這些框架的連結，讓你在新分頁開啟播放器，然後再執行一次書籤。
 - 如果網站的安全設定（Content Security Policy）禁止書籤執行，按書籤之後不會有面板彈出。這種情況工具處理不到。
-- 書籤代碼大約有 96 KB，其中大約 67 KB 是 mux.js 的 MP4 轉換程式。這個長度在電腦版 Chromium 測試過可以執行，但是未在實體 Android 手機測試過。
+- 完整版的書籤代碼大約有 96 KB，其中大約 67 KB 是 mux.js 的 MP4 轉換程式。完整版由電腦 Chrome 同步到手機時失敗過一次，原因未確定，所以建議先用精簡版。兩個版本都在電腦版 Chromium 模擬手機測試過，但是未在實體 Android 手機測試過。
 
 ## 檔案結構
 
@@ -73,11 +82,13 @@ Android 版 Chrome 不支援擴充功能（2026 年 12 月仍然如此），所�
 | `src/core/m3u8.js` | 解析 M3U8 播放清單。目的：找出畫質、片段網址、加密金鑰和 DRM 標記，讓下載程式知道要下載甚麼。 |
 | `src/core/engine.js` | 下載程式：同時下載多個片段、失敗時重試、AES-128 解密、直播錄影、把片段合併成一個檔案。 |
 | `src/core/mp4.js` | 用 mux.js 把 TS 片段轉換成 MP4。目的：讓手機相簿可以直接播放下載回來的影片。 |
+| `src/bookmarklet/mux-cdn.js` | 精簡版載入 mux.js 的程式：從 jsDelivr 載入，並用 SRI 雜湊值核對檔案。 |
+| `src/bookmarklet/mux-bundled.js` | 完整版載入 mux.js 的程式：mux.js 已經打包在書籤代碼內。目的：build script 按版本選用 `mux-cdn.js` 或這個檔案，其餘程式兩個版本共用。 |
 | `src/bookmarklet/detect.js` | 偵測頁面載入了的影片。目的：讓你不用自己找 .m3u8 網址。例如工具會讀取瀏覽器記錄的網絡請求，找出以 .m3u8 結尾的網址。 |
 | `src/bookmarklet/main.js` | 下載面板的介面。 |
 | `src/bookmarklet/style.js` | 下載面板的樣式。樣式放在 Shadow DOM 內，所以網頁本身的 CSS 不會影響面板。 |
 | `src/install.html` | 安裝頁的範本。`npm run build` 會把書籤代碼填入這個範本，產生 `dist/install.html`。 |
-| `scripts/build.mjs` | 打包書籤代碼，並產生 `dist/` 內的三個檔案。 |
+| `scripts/build.mjs` | 打包兩個版本的書籤代碼，並產生 `dist/` 內的安裝頁。 |
 | `tests/core.test.mjs` | 單元測試：播放清單解析、解密、重試和合併。 |
 | `tests/e2e/` | 端對端測試：用 ffmpeg 產生 8 種測試影片，再用 Chromium 模擬 Android 手機（Pixel 7）執行書籤，並用 ffprobe 檢查下載回來的檔案。 |
 
@@ -95,4 +106,4 @@ npm test
 npm run test:e2e
 ```
 
-端對端測試會檢查 14 項，包括偵測影片、揀畫質、AES-128 解密、fMP4、聲音和畫面分開的影片、廣告插入、DRM 拒絕下載、直播錄影和直接影片檔。測試的截圖存在 `.e2e-out/`。
+端對端測試會分別測試兩個版本：精簡版 16 項，完整版 14 項。兩個版本都會檢查偵測影片、揀畫質、AES-128 解密、fMP4、聲音和畫面分開的影片、廣告插入、DRM 拒絕下載、直播錄影和直接影片檔。精簡版另外檢查兩項：工具有沒有從 jsDelivr 載入 mux.js，以及 jsDelivr 被封鎖時工具會不會改為儲存 TS 檔並說明原因。測試的截圖存在 `.e2e-out/`。

@@ -22,7 +22,8 @@
   .btn.secondary { background: #fff; color: #1a73e8; border: 2px solid #1a73e8; }
   .drag { display: inline-block; background: #1a73e8; color: #fff; padding: 10px 18px; border-radius: 10px; text-decoration: none; font-weight: 600; }
   textarea { width: 100%; height: 120px; font: 12px/1.4 ui-monospace, monospace; border: 1px solid #ccc; border-radius: 10px; padding: 8px; }
-  #status { font-weight: 600; color: #0b8043; min-height: 1.6em; }
+  .status { font-weight: 600; color: #0b8043; min-height: 1.6em; }
+  summary { cursor: pointer; padding: 4px 0; }
   small { color: #666; }
   .note { background: #fff4e5; border-radius: 10px; padding: 10px; }
 </style>
@@ -41,29 +42,47 @@
     </ul>
   </div>
 
-  <h2>安裝方法一：在 Android 手機直接安裝</h2>
+  <h2>精簡版和完整版的分別</h2>
+  <p>這一頁有兩個版本的書籤代碼。我建議你先安裝精簡版，因為精簡版的代碼短很多，同步到手機和貼上網址欄都比較容易成功。</p>
+  <ul>
+    <li><strong>精簡版（大約 __LITE_KB__ KB）</strong>：工具要把影片轉換成 MP4 時，才從 jsDelivr（一個公開的程式庫網站）載入轉換程式。如果某個網站的安全設定禁止載入其他網站的程式，工具就會改為儲存 TS 檔。TS 檔可以用 VLC 等 App 播放，但是手機相簿 App 多數播放不到。</li>
+    <li><strong>完整版（大約 __FULL_KB__ KB）</strong>：代碼已經包含轉換程式，所以在任何網站都可以轉換成 MP4。但是代碼很長，有可能同步不到手機。</li>
+  </ul>
+  <p class="note">⚠️ 如果你已經安裝了舊的書籤（版本 0.1.0，大約 96 KB），請先在電腦 Chrome 刪除舊書籤，再安裝精簡版，否則網址列會出現兩個同名的書籤。</p>
+
+  <h2>安裝方法一：在 Android 手機直接安裝精簡版</h2>
   <ol>
-    <li>按下面的「複製書籤代碼」按鈕。書籤代碼大約有 __SIZE_KB__ KB 長，這是正常的，因為代碼包含了轉換 MP4 的程式。</li>
+    <li>按下面的「複製精簡版代碼」按鈕。</li>
     <li>在 Chrome 打開任何一個網頁，按右上角的 <code>⋮</code>，再按 <code>☆</code>，把這個網頁加入書籤。</li>
     <li>Chrome 底部會顯示「已加入書籤」，按旁邊的「編輯」。</li>
     <li>把書籤的名稱改為 <code>vdl 下載影片</code>。名稱以 <code>vdl</code> 開頭，是為了讓你之後在網址列輸入 <code>vdl</code> 就找到這個書籤。</li>
-    <li>把書籤的網址欄全部刪除，然後貼上剛才複製的書籤代碼，再按返回儲存。</li>
+    <li>把書籤的網址欄全部刪除，然後貼上剛才複製的代碼，再按返回儲存。</li>
   </ol>
-  <button class="btn" id="copy">複製書籤代碼</button>
-  <p id="status"></p>
-  <p><small>如果「複製書籤代碼」按鈕沒有反應，請在下面的方格長按，選「全選」，再選「複製」。</small></p>
-  <textarea id="code" readonly>__BOOKMARKLET_TEXT__</textarea>
+  <button class="btn copy" data-target="lite-code" data-status="lite-status">複製精簡版代碼</button>
+  <p class="status" id="lite-status"></p>
+  <p><small>如果「複製精簡版代碼」按鈕沒有反應，請在下面的方格長按，選「全選」，再選「複製」。</small></p>
+  <textarea id="lite-code" readonly>__LITE_TEXT__</textarea>
 
-  <h2>安裝方法二：在電腦 Chrome 安裝，再同步到手機</h2>
-  <p>如果手機的網址欄貼不到這麼長的代碼，就用這個方法。這個方法需要電腦和手機的 Chrome 登入同一個 Google 帳戶，而且開啟了書籤同步。</p>
+  <h2>安裝方法二：在電腦 Chrome 安裝精簡版，再同步到手機</h2>
+  <p>這個方法需要電腦和手機的 Chrome 登入同一個 Google 帳戶，而且開啟了書籤同步。</p>
   <ol>
     <li>在電腦用 Chrome 打開這一頁，並按 <code>Ctrl+Shift+B</code>（Mac 是 <code>⌘+Shift+B</code>）顯示書籤列。</li>
     <li>把下面的藍色按鈕拖放到書籤列。</li>
-    <li>在書籤列對新書籤按右鍵，選「編輯」，把名稱改為 <code>vdl 下載影片</code>。</li>
-    <li>等候一至兩分鐘，Chrome 就會把書籤同步到手機。</li>
+    <li>在書籤列對新書籤按右鍵，選「編輯」，確認名稱是 <code>vdl 下載影片</code>。</li>
+    <li>等候一至兩分鐘，Chrome 就會把書籤同步到手機。同步了的書籤放在手機 Chrome 書籤頁的「書籤列」資料夾內，不是放在最外層。</li>
   </ol>
-  <p><a class="drag" id="drag" href="__BOOKMARKLET_HREF__">vdl 下載影片</a></p>
-  <p id="drag-msg" class="note" hidden>請把藍色按鈕拖放到書籤列，不要直接按。直接按這個按鈕不會安裝書籤。</p>
+  <p><a class="drag" href="__LITE_HREF__">vdl 下載影片</a></p>
+  <p class="note drag-msg" hidden>請把藍色按鈕拖放到書籤列，不要直接按。直接按這個按鈕不會安裝書籤。</p>
+
+  <details class="card">
+    <summary><strong>完整版（大約 __FULL_KB__ KB）：精簡版轉換不到 MP4 時才使用</strong></summary>
+    <p>完整版的安裝步驟和精簡版相同：在手機用「複製完整版代碼」按鈕，或者在電腦把下面的按鈕拖放到書籤列。請把完整版書籤命名為 <code>vdl 完整版</code>，這樣你就分得出兩個書籤。</p>
+    <button class="btn copy" data-target="full-code" data-status="full-status">複製完整版代碼</button>
+    <p class="status" id="full-status"></p>
+    <textarea id="full-code" readonly>__FULL_TEXT__</textarea>
+    <p><a class="drag" href="__FULL_HREF__">vdl 完整版</a></p>
+    <p class="note drag-msg" hidden>請把藍色按鈕拖放到書籤列，不要直接按。直接按這個按鈕不會安裝書籤。</p>
+  </details>
 
   <h2>下載影片的步驟</h2>
   <ol>
@@ -82,23 +101,28 @@
   </ul>
 </main>
 <script>
-  const status = document.getElementById('status');
-  const code = document.getElementById('code');
-  document.getElementById('drag').addEventListener('click', (e) => {
-    e.preventDefault();
-    document.getElementById('drag-msg').hidden = false;
-  });
-  document.getElementById('copy').addEventListener('click', async () => {
-    try {
-      await navigator.clipboard.writeText(code.value);
-      status.textContent = '已複製書籤代碼。請按照上面第 2 至第 5 步建立書籤。';
-    } catch {
-      code.focus();
-      code.select();
-      const ok = document.execCommand && document.execCommand('copy');
-      status.textContent = ok ? '已複製書籤代碼。請按照上面第 2 至第 5 步建立書籤。' : '瀏覽器不准許自動複製。請在下面的方格長按，選「全選」，再選「複製」。';
-    }
-  });
+  for (const link of document.querySelectorAll('.drag')) {
+    link.addEventListener('click', (e) => {
+      e.preventDefault();
+      link.parentElement.nextElementSibling.hidden = false;
+    });
+  }
+  for (const button of document.querySelectorAll('.copy')) {
+    button.addEventListener('click', async () => {
+      const code = document.getElementById(button.dataset.target);
+      const status = document.getElementById(button.dataset.status);
+      const done = '已複製代碼。請按照「安裝方法一」第 2 至第 5 步建立書籤。';
+      try {
+        await navigator.clipboard.writeText(code.value);
+        status.textContent = done;
+      } catch {
+        code.focus();
+        code.select();
+        const ok = document.execCommand && document.execCommand('copy');
+        status.textContent = ok ? done : '瀏覽器不准許自動複製。請在代碼方格長按，選「全選」，再選「複製」。';
+      }
+    });
+  }
 </script>
 </body>
 </html>

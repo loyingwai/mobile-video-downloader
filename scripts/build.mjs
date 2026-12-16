@@ -1,7 +1,10 @@
-// Builds the bookmarklet:
-//   dist/bookmarklet.js   the minified code (for tests and debugging)
-//   dist/bookmarklet.txt  the "javascript:" URL that goes into a Chrome bookmark
-//   dist/install.html     the install page with a copy button
+// Builds two versions of the bookmarklet:
+//   lite (default, about 30 KB): loads mux.js from jsDelivr only when converting TS → MP4.
+//   full (about 96 KB): mux.js is inside the bookmarklet, so it needs no other site.
+// Output in dist/:
+//   bookmarklet.js / bookmarklet.txt            lite: minified code / "javascript:" URL
+//   bookmarklet-full.js / bookmarklet-full.txt  full: minified code / "javascript:" URL
+//   install.html                                the install page (shows both versions)
 import { build } from 'esbuild';
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
@@ -12,40 +15,45 @@ const pkg = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8'));
 const dist = path.join(root, 'dist');
 await mkdir(dist, { recursive: true });
 
-const result = await build({
-  entryPoints: [path.join(root, 'src/bookmarklet/main.js')],
-  bundle: true,
-  minify: true,
-  format: 'iife',
-  target: ['chrome100'],
-  charset: 'ascii', // escape Chinese text as \uXXXX so the URL stays plain ASCII
-  legalComments: 'none',
-  write: false,
-});
+async function buildVersion(muxLoader, name) {
+  const result = await build({
+    entryPoints: [path.join(root, 'src/bookmarklet/main.js')],
+    bundle: true,
+    minify: true,
+    format: 'iife',
+    target: ['chrome100'],
+    charset: 'ascii', // escape Chinese text as \uXXXX so the URL stays plain ASCII
+    legalComments: 'none',
+    alias: { 'mux-loader': path.join(root, 'src/bookmarklet', muxLoader) },
+    write: false,
+  });
+  const code = result.outputFiles[0].text.trim().replace('__VERSION__', pkg.version);
+  const banner =
+    muxLoader === 'mux-bundled.js'
+      ? `/* mobile-video-downloader v${pkg.version} (full) | includes mux.js (Apache-2.0) */`
+      : `/* mobile-video-downloader v${pkg.version} (lite) | loads mux.js (Apache-2.0) from jsDelivr */`;
+  await writeFile(path.join(dist, `${name}.js`), `${banner}\n${code}`);
 
-let code = result.outputFiles[0].text.trim().replace('__VERSION__', pkg.version);
-const banner = `/* mobile-video-downloader v${pkg.version} | includes mux.js (Apache-2.0) */`;
-code = `${banner}\n${code}`;
-await writeFile(path.join(dist, 'bookmarklet.js'), code);
+  // In a javascript: URL the browser decodes %XX sequences first, so "%" must be escaped.
+  // "#" would start a URL fragment, and line breaks are not allowed in URLs.
+  const url = 'javascript:' + code.replace(/%/g, '%25').replace(/#/g, '%23').replace(/\r?\n/g, '%0A');
+  await writeFile(path.join(dist, `${name}.txt`), url);
+  console.log(`${name}: ${(url.length / 1024).toFixed(1)} KB`);
+  return url;
+}
 
-// In a javascript: URL the browser decodes %XX sequences first, so "%" must be escaped.
-// "#" would start a URL fragment, and line breaks are not allowed in URLs.
-const url =
-  'javascript:' +
-  code
-    .replace(/\/\*[^]*?\*\/\n/, '')
-    .replace(/%/g, '%25')
-    .replace(/#/g, '%23')
-    .replace(/\r?\n/g, '%0A');
-await writeFile(path.join(dist, 'bookmarklet.txt'), url);
+const lite = await buildVersion('mux-cdn.js', 'bookmarklet');
+const full = await buildVersion('mux-bundled.js', 'bookmarklet-full');
 
 const template = await readFile(path.join(root, 'src/install.html'), 'utf8');
 const escapeHtml = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+const kb = (s) => (s.length / 1024).toFixed(0);
 const html = template
   .replaceAll('__VERSION__', pkg.version)
-  .replace('__BOOKMARKLET_HREF__', escapeHtml(url))
-  .replace('__BOOKMARKLET_TEXT__', escapeHtml(url))
-  .replace('__SIZE_KB__', (url.length / 1024).toFixed(0));
+  .replaceAll('__LITE_HREF__', escapeHtml(lite))
+  .replaceAll('__LITE_TEXT__', escapeHtml(lite))
+  .replaceAll('__LITE_KB__', kb(lite))
+  .replaceAll('__FULL_HREF__', escapeHtml(full))
+  .replaceAll('__FULL_TEXT__', escapeHtml(full))
+  .replaceAll('__FULL_KB__', kb(full));
 await writeFile(path.join(dist, 'install.html'), html);
-
-console.log(`bookmarklet: ${(url.length / 1024).toFixed(1)} KB`);

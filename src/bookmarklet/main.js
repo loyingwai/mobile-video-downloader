@@ -4,6 +4,8 @@ import { StreamDetector } from './detect.js';
 import { STYLE } from './style.js';
 import { createPageFetcher, loadPlaylist, MediaDownloader, assemble, shortUrl } from '../core/engine.js';
 import { guessContainer } from '../core/m3u8.js';
+// "mux-loader" is mux-bundled.js in the full build and mux-cdn.js in the lite build.
+import { loadTransmuxer, MUX_SOURCE } from 'mux-loader';
 
 const VERSION = '__VERSION__';
 
@@ -149,7 +151,7 @@ class Panel {
     const frames = [...this.detector.crossOriginFrames];
     const manualInput = h('input', { type: 'url', placeholder: '貼上 .m3u8 網址', class: 'url' });
 
-    this.frame(`串流影片下載器 v${VERSION}`, [
+    this.frame(`串流影片下載器 v${VERSION}${MUX_SOURCE === 'cdn' ? ' 精簡版' : ''}`, [
       items.length
         ? h('div', { class: 'list' }, items)
         : h(
@@ -449,15 +451,26 @@ class Panel {
     }
     this.active = downloaders;
 
+    // Load the MP4 converter while the segments download, so its loading time
+    // (lite build only) does not add to the wait.
+    const needsMux = wantMp4 && [videoDl, audioDl].some((d) => d && guessContainer(d.media) === 'ts');
+    const muxPromise = needsMux
+      ? loadTransmuxer().catch((err) => {
+          addLog(`${err.message}，所以工具會儲存 TS 檔，不會轉換成 MP4。TS 檔可以用 VLC 等 App 播放。`);
+          return null;
+        })
+      : Promise.resolve(null);
+
     const base = safeFileName(document.title) + (height ? `_${height}p` : '');
     try {
       const [videoResult, audioResult] = await Promise.all(downloaders.map((d) => d.download()));
       stats.textContent = '下載完成，正在合併檔案…';
+      const Transmuxer = await muxPromise;
       const files = [];
-      const v = assemble(videoResult, { wantMp4, onLog: addLog });
+      const v = assemble(videoResult, { wantMp4, Transmuxer, onLog: addLog });
       files.push({ ...v, name: `${base}${audioResult ? '_video' : ''}.${v.ext}` });
       if (audioResult) {
-        const a = assemble(audioResult, { wantMp4, isAudio: true, onLog: addLog });
+        const a = assemble(audioResult, { wantMp4, Transmuxer, isAudio: true, onLog: addLog });
         files.push({ ...a, name: `${base}_audio.${a.ext}` });
       }
       this.active = null;
