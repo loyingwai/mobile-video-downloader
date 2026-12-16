@@ -5,7 +5,7 @@
 //   bookmarklet.js / bookmarklet.txt            lite: minified code / "javascript:" URL
 //   bookmarklet-full.js / bookmarklet-full.txt  full: minified code / "javascript:" URL
 //   install.html                                the install page (shows both versions)
-import { build } from 'esbuild';
+import { build, transform } from 'esbuild';
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
@@ -45,19 +45,21 @@ async function buildVersion(muxLoader, name) {
 const lite = await buildVersion('mux-cdn.js', 'bookmarklet');
 const full = await buildVersion('mux-bundled.js', 'bookmarklet-full');
 
-// Loader (about 450 characters): short enough to paste into a bookmark on Android.
-// It loads dist/bookmarklet-full.js from jsDelivr, from the default branch of the public
-// GitHub repo, so the bookmark never needs to change when the downloader is updated.
-// ⚠️ After every push, purge the jsDelivr copy (npm run purge), because jsDelivr keeps a
-// branch file for up to 12 hours. The ?t= value changes every minute, so the phone's
-// browser cache (7 days) never serves an old copy either.
-export const LOADER_SRC = 'https://cdn.jsdelivr.net/gh/loyingwai/mobile-video-downloader/dist/bookmarklet-full.js';
-const failMsg = 'vdl: 載入不到下載器（網站禁止或網絡問題）'.replace(/[^\x20-\x7e]/g, (c) => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'));
-const loader =
-  'javascript:(function(){if(window.__svdPanel)return __svdPanel.show();' +
-  "function f(){alert('" + failMsg + "')}" +
-  "try{var s=document.createElement('script');s.src='" + LOADER_SRC + "?t='+Math.floor(Date.now()/6e4);s.onerror=f;" +
-  'document.documentElement.appendChild(s)}catch(e){f()}})()';
+// Loader: see src/loader/loader.js. It loads dist/bookmarklet-full.js from jsDelivr, from
+// the default branch of the public GitHub repo, so the bookmark never needs to change when
+// the downloader is updated.
+// ⚠️ After every push, run npm run purge, because jsDelivr keeps a branch file for up to
+// 12 hours. The ?t= value changes every minute, so the phone's browser cache (7 days)
+// never serves an old copy either.
+const loaderCode = (
+  await transform(await readFile(path.join(root, 'src/loader/loader.js'), 'utf8'), {
+    minify: true,
+    target: ['chrome100'],
+    charset: 'ascii',
+    legalComments: 'none',
+  })
+).code.trim();
+const loader = 'javascript:' + loaderCode.replace(/%/g, '%25').replace(/#/g, '%23').replace(/\r?\n/g, '%0A');
 console.log(`loader: ${loader.length} characters`);
 await writeFile(path.join(dist, 'loader.txt'), loader);
 

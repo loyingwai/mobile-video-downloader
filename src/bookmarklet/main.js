@@ -98,7 +98,14 @@ class Panel {
     const scale = Math.max(1, Math.min(3, window.innerWidth / (screen.width || window.innerWidth)));
     if (scale > 1.1) this.host.style.zoom = String(scale);
     this.root = this.host.attachShadow({ mode: 'open' });
-    this.root.append(h('style', {}, STYLE));
+    // A constructed style sheet is not subject to the page's CSP (style-src), unlike a <style> element.
+    try {
+      const sheet = new CSSStyleSheet();
+      sheet.replaceSync(STYLE);
+      this.root.adoptedStyleSheets = [sheet];
+    } catch {
+      this.root.append(h('style', {}, STYLE));
+    }
     this.box = h('div', { class: 'panel' });
     this.root.append(this.box);
     document.documentElement.append(this.host);

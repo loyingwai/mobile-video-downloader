@@ -96,7 +96,23 @@ window.define = function () {}; window.define.amd = {};
 window.ready = Promise.all(urls.map(u => fetch('${CDN}/' + u).then(r => r.text())));
 window.loadLater = () => fetch('${CDN}/master/stream-no-extension').then(r => r.text());
 </script></body></html>`;
-const page = http.createServer((req, res) => res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }).end(PAGE_HTML));
+// Pages with a Content Security Policy, like sites that forbid scripts from other sites.
+const cspPage = (head) => `<!DOCTYPE html><html><head><meta charset="utf-8"><title>CSP test</title></head><body><h1>CSP</h1>${head}</body></html>`;
+const PLAYER_JS = `window.ready = fetch('${CDN}/master/master.m3u8').then((r) => r.text());`;
+const CSP_PAGES = {
+  // Allows only scripts that carry the nonce, and no inline styles.
+  '/csp-nonce': ["script-src 'nonce-t3st' 'strict-dynamic'; style-src 'self'", `<script nonce="t3st">${PLAYER_JS}</script>`],
+  // Requires Trusted Types for script URLs.
+  '/csp-tt': ["require-trusted-types-for 'script'", `<script>${PLAYER_JS}</script>`],
+  // Allows only scripts from the site itself: the loader cannot get around this.
+  '/csp-host': ["script-src 'self'; style-src 'self'", '<script src="/player.js"></script>'],
+};
+const page = http.createServer((req, res) => {
+  if (req.url === '/player.js') return res.writeHead(200, { 'Content-Type': 'text/javascript' }).end(PLAYER_JS);
+  const csp = CSP_PAGES[req.url];
+  if (csp) return res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Content-Security-Policy': csp[0] }).end(cspPage(csp[1]));
+  res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }).end(PAGE_HTML);
+});
 
 await new Promise((r) => cdn.listen(8602, '127.0.0.1', r));
 await new Promise((r) => page.listen(8601, '127.0.0.1', r));
@@ -456,6 +472,39 @@ if (BUILD === 'loader') {
   const message = d.message();
   await d.dismiss();
   check('loader tells the user when the site blocks jsDelivr', message.includes('載入不到下載器'), message);
+  await p.close();
+}
+
+// --- Loader on sites with a Content Security Policy ---
+if (BUILD === 'loader') {
+  // Chrome runs a bookmark's own code even when the page's CSP forbids inline scripts, so the
+  // test runs the loader code directly; the script the loader adds is still checked by the CSP.
+  const code = decodeURIComponent(bookmarklet.slice('javascript:'.length));
+  for (const [url, label] of [['/csp-nonce', 'nonce'], ['/csp-tt', 'Trusted Types']]) {
+    const p = await context.newPage();
+    await p.goto(`${PAGE}${url}`);
+    await p.evaluate(() => window.ready);
+    await p.evaluate(code);
+    const ok = await p.locator('#svd-host .panel').waitFor({ timeout: 15000 }).then(() => true, () => false);
+    const styled = ok && (await p.locator('#svd-host .panel').evaluate((el) => getComputedStyle(el).display === 'flex'));
+    const listed = ok && (await p.locator('#svd-host .item .name').allTextContents()).some((n) => n.endsWith('master/master.m3u8'));
+    check(`loader works on a site whose CSP uses ${label}`, ok && styled && listed, `panel ${ok}, styled ${styled}, stream listed ${listed}`);
+    if (label === 'nonce' && ok) await p.screenshot({ path: path.join(outDir, 'csp-nonce.png') });
+    await p.close();
+  }
+  const p = await context.newPage();
+  await p.goto(`${PAGE}/csp-host`);
+  await p.evaluate(() => window.ready);
+  const dialog = p.waitForEvent('dialog', { timeout: 10000 });
+  await p.evaluate(code);
+  const d = await dialog;
+  const shown = { type: d.type(), message: d.message(), value: d.defaultValue() };
+  await d.dismiss();
+  check(
+    'on a site that only allows its own scripts, the loader shows the .m3u8 address to copy',
+    shown.type === 'prompt' && shown.message.includes('CSP') && shown.value.endsWith('/master/master.m3u8'),
+    JSON.stringify(shown),
+  );
   await p.close();
 }
 
