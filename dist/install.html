@@ -43,7 +43,7 @@
   </div>
 
   <h2>安裝方法：在 Android 手機貼上書籤代碼</h2>
-  <p>這個書籤是一個「載入器」，只有 66 個字，所以手機的書籤網址欄貼得上。你按書籤時，載入器會從 jsDelivr（一個公開的程式庫網站）載入完整的下載器，再在頁面執行。載入器指向下載器的一個固定版本，所以下載器有新版本時，你要把新的書籤代碼貼到同一個書籤的網址欄。</p>
+  <p>這個書籤是一個「載入器」，只有 453 個字，所以手機的書籤網址欄貼得上。你按書籤時，載入器會從 jsDelivr（一個公開的程式庫網站）載入完整的下載器，再在頁面執行。載入器指向下載器的一個固定版本，所以下載器有新版本時，你要把新的書籤代碼貼到同一個書籤的網址欄。</p>
   <ol>
     <li>按下面的「複製書籤代碼」按鈕。</li>
     <li>在 Chrome 打開任何一個網頁，按右上角的 <code>⋮</code>，再按 <code>☆</code>，把這個網頁加入書籤。</li>
@@ -54,10 +54,10 @@
   <button class="btn copy" data-target="loader-code" data-status="loader-status">複製書籤代碼</button>
   <p class="status" id="loader-status"></p>
   <p><small>如果「複製書籤代碼」按鈕沒有反應，請在下面的方格長按，選「全選」，再選「複製」。</small></p>
-  <textarea id="loader-code" readonly>（dist/bookmarklet-full.js 未 commit：請 commit 之後再執行一次 npm run build）</textarea>
+  <textarea id="loader-code" readonly>javascript:(function(){if(window.__svdPanel)return __svdPanel.show();function f(){alert('vdl: \u8f09\u5165\u4e0d\u5230\u4e0b\u8f09\u5668\uff08\u7db2\u7ad9\u7981\u6b62\u6216\u7db2\u7d61\u554f\u984c\uff09')}try{var s=document.createElement('script');s.src='https://cdn.jsdelivr.net/gh/loyingwai/mobile-video-downloader@4911123d391f3329a560e80a859bea66b5658de3/dist/bookmarklet-full.js';s.onerror=f;document.documentElement.appendChild(s)}catch(e){f()}})()</textarea>
   <p class="note">⚠️ 如果你之前已經安裝了舊的書籤（版本 0.1.0 或 0.2.0），請先刪除舊書籤，否則網址列會出現兩個同名的書籤。</p>
   <p>如果你想在電腦 Chrome 安裝，再同步到手機，可以把下面的藍色按鈕拖放到電腦 Chrome 的書籤列。</p>
-  <p><a class="drag" href="（dist/bookmarklet-full.js 未 commit：請 commit 之後再執行一次 npm run build）">vdl 下載影片</a></p>
+  <p><a class="drag" href="javascript:(function(){if(window.__svdPanel)return __svdPanel.show();function f(){alert('vdl: \u8f09\u5165\u4e0d\u5230\u4e0b\u8f09\u5668\uff08\u7db2\u7ad9\u7981\u6b62\u6216\u7db2\u7d61\u554f\u984c\uff09')}try{var s=document.createElement('script');s.src='https://cdn.jsdelivr.net/gh/loyingwai/mobile-video-downloader@4911123d391f3329a560e80a859bea66b5658de3/dist/bookmarklet-full.js';s.onerror=f;document.documentElement.appendChild(s)}catch(e){f()}})()">vdl 下載影片</a></p>
   <p class="note drag-msg" hidden>請把藍色按鈕拖放到書籤列，不要直接按。直接按這個按鈕不會安裝書籤。</p>
 
   <details class="card">
