@@ -1,0 +1,306 @@
+// End-to-end test: runs the built bookmarklet in Chromium that emulates an Android phone.
+// The test page (port 8601) and the streams (port 8602) are on different origins,
+// like a real site that loads video from a CDN.
+import http from 'node:http';
+import { readFile, mkdir, rm, stat } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import path from 'node:path';
+import { createRequire } from 'node:module';
+
+const require = createRequire(import.meta.url);
+let playwright;
+try {
+  playwright = require('playwright');
+} catch {
+  playwright = require('/opt/node22/lib/node_modules/playwright');
+}
+const { chromium, devices } = playwright;
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const root = path.resolve(here, '../..');
+const fixtures = path.join(here, 'fixtures');
+const outDir = path.join(root, '.e2e-out');
+const PAGE = 'http://127.0.0.1:8601';
+const CDN = 'http://127.0.0.1:8602';
+
+try {
+  await stat(path.join(fixtures, 'live/src.m3u8'));
+} catch {
+  execFileSync(path.join(here, 'make-fixtures.sh'), { stdio: 'inherit' });
+}
+await rm(outDir, { recursive: true, force: true });
+await mkdir(outDir, { recursive: true });
+
+const TYPES = { '.m3u8': 'application/vnd.apple.mpegurl', '.ts': 'video/mp2t', '.m4s': 'video/iso.segment', '.mp4': 'video/mp4', '.key': 'application/octet-stream' };
+let liveStart = null;
+
+const cdn = http.createServer(async (req, res) => {
+  const url = new URL(req.url, CDN);
+  const origin = req.headers.origin;
+  if (origin === PAGE) {
+    res.setHeader('Access-Control-Allow-Origin', PAGE);
+    res.setHeader('Access-Control-Allow-Credentials', 'true');
+    res.setHeader('Access-Control-Expose-Headers', 'Content-Length, Content-Range, Content-Type');
+  }
+  if (req.method === 'OPTIONS') {
+    res.setHeader('Access-Control-Allow-Headers', 'Range');
+    res.writeHead(204).end();
+    return;
+  }
+  // Like many real CDNs, the encrypted stream only answers requests from the site's pages.
+  if (url.pathname.startsWith('/aes/') && !(req.headers.referer || '').startsWith(PAGE + '/')) {
+    res.writeHead(403).end('referer required');
+    return;
+  }
+  if (url.pathname === '/live/index.m3u8') {
+    // A live stream: the window moves forward by one 2-second segment every 2 seconds.
+    liveStart ??= Date.now();
+    const first = Math.floor((Date.now() - liveStart) / 2000);
+    let body = `#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:2\n#EXT-X-MEDIA-SEQUENCE:${first}\n`;
+    for (let i = first; i < first + 3; i++) body += `#EXTINF:2.0,\n/live/seg${i}.ts\n`;
+    res.writeHead(200, { 'Content-Type': TYPES['.m3u8'] }).end(body);
+    return;
+  }
+  let file = url.pathname;
+  const live = file.match(/^\/live\/seg(\d+)\.ts$/);
+  if (live) file = `/live/src${String(Number(live[1])).padStart(3, '0')}.ts`;
+  // A playlist URL without ".m3u8": only the Content-Type says what it is.
+  if (file === '/master/stream-no-extension') file = '/master/v1.m3u8';
+  try {
+    const data = await readFile(path.join(fixtures, path.normalize(file)));
+    const ext = path.extname(file);
+    res.writeHead(200, { 'Content-Type': TYPES[ext] || 'application/octet-stream', 'Content-Length': data.length });
+    res.end(data);
+  } catch {
+    res.writeHead(404).end();
+  }
+});
+
+const PAGE_HTML = `<!DOCTYPE html><html><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>測試影片：Test/Clip</title></head>
+<body><h1>Test page</h1><video src="${CDN}/clip.mp4" muted></video>
+<script>
+// Simulates a video player that loads playlists from the CDN.
+const urls = ['master/master.m3u8','aes/index.m3u8','fmp4/index.m3u8','sepaudio/master.m3u8','disc/index.m3u8','drm/index.m3u8','live/index.m3u8'];
+window.ready = Promise.all(urls.map(u => fetch('${CDN}/' + u).then(r => r.text())));
+window.loadLater = () => fetch('${CDN}/master/stream-no-extension').then(r => r.text());
+</script></body></html>`;
+const page = http.createServer((req, res) => res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }).end(PAGE_HTML));
+
+await new Promise((r) => cdn.listen(8602, '127.0.0.1', r));
+await new Promise((r) => page.listen(8601, '127.0.0.1', r));
+
+const bookmarklet = await readFile(path.join(root, 'dist/bookmarklet.txt'), 'utf8');
+// Chromium needs a UTF-8 locale for Chinese file names. Android always has one.
+const browser = await chromium.launch({ env: { ...process.env, LANG: 'C.UTF-8', LC_ALL: 'C.UTF-8' } });
+const context = await browser.newContext({ ...devices['Pixel 7'], acceptDownloads: true });
+
+function probe(file) {
+  const json = JSON.parse(
+    execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration:stream=codec_type,width,height', '-of', 'json', file]).toString(),
+  );
+  const errors = execFileSync('ffmpeg', ['-v', 'error', '-i', file, '-f', 'null', '-'], { stdio: ['ignore', 'pipe', 'pipe'] }).toString();
+  return {
+    duration: Number(json.format.duration),
+    streams: json.streams.map((s) => (s.codec_type === 'video' ? `video ${s.width}x${s.height}` : s.codec_type)).sort(),
+    decodeErrors: errors.trim(),
+  };
+}
+
+const results = [];
+// Every view must render real text, never "[object HTMLElement]".
+async function checkRendered(p, view) {
+  const text = await p.locator('#svd-host .panel').innerText();
+  if (text.includes('[object')) check(`${view} view renders correctly`, false, text.slice(0, 200));
+}
+function check(name, ok, detail) {
+  results.push({ name, ok, detail });
+  console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? `  — ${detail}` : ''}`);
+}
+
+async function openPanel() {
+  const p = await context.newPage();
+  await p.goto(`${PAGE}/`);
+  await p.evaluate(() => window.ready);
+  // Run the bookmarklet the same way Chrome runs a bookmark: as a javascript: URL.
+  await p.evaluate((u) => {
+    location.href = u;
+  }, bookmarklet);
+  await p.locator('#svd-host .panel').waitFor();
+  return p;
+}
+
+async function loadUrl(p, url) {
+  await p.locator('#svd-host input.url').fill(url);
+  await p.locator('#svd-host button', { hasText: '載入' }).click();
+}
+
+async function downloadAll(p, count, startLabel = '開始下載', beforeWait) {
+  const downloads = [];
+  const got = new Promise((resolve) => {
+    p.on('download', (d) => {
+      downloads.push(d);
+      if (downloads.length === count) resolve();
+    });
+  });
+  await p.locator('#svd-host button', { hasText: startLabel }).click();
+  if (beforeWait) await beforeWait();
+  await Promise.race([got, p.waitForTimeout(60000)]);
+  const files = [];
+  for (const d of downloads) {
+    const target = path.join(outDir, d.suggestedFilename());
+    await d.saveAs(target);
+    files.push(target);
+  }
+  return files;
+}
+
+const near = (a, b, tol = 0.6) => Math.abs(a - b) <= tol;
+
+// --- Detection ---
+{
+  const p = await openPanel();
+  const names = await p.locator('#svd-host .item .name').allTextContents();
+  const expected = ['master/master.m3u8', 'aes/index.m3u8', 'fmp4/index.m3u8', 'sepaudio/master.m3u8', 'disc/index.m3u8', 'live/index.m3u8', 'clip.mp4'];
+  const missing = expected.filter((e) => !names.some((n) => n.endsWith(e)));
+  check('detects playlists and the <video> file', missing.length === 0, missing.length ? `missing ${missing}` : `${names.length} items`);
+  await p.evaluate(() => window.loadLater());
+  await p.waitForTimeout(300);
+  const after = await p.locator('#svd-host .item .name').allTextContents();
+  check('detects a playlist without .m3u8 in its URL (Content-Type)', after.some((n) => n.endsWith('stream-no-extension')));
+  const box = await p.locator('#svd-host .panel').boundingBox();
+  check('panel fits the phone screen width', box && box.width <= 412 + 1, `width ${box?.width}`);
+  await p.screenshot({ path: path.join(outDir, 'panel-list.png') });
+
+  // --- Master playlist, first quality, picked from the list ---
+  await p.locator('#svd-host .item', { hasText: 'master/master.m3u8' }).click();
+  await p.locator('#svd-host .choice').first().waitFor();
+  const choices = await p.locator('#svd-host .choice').allTextContents();
+  check('lists both qualities of the master playlist', choices.length === 2 && choices[0].includes('360p'), choices.join(' | '));
+  await p.screenshot({ path: path.join(outDir, 'panel-quality.png') });
+  await p.locator('#svd-host button', { hasText: '下一步' }).click();
+  await p.locator('#svd-host button', { hasText: '開始下載' }).waitFor();
+  await checkRendered(p, 'options');
+  await p.screenshot({ path: path.join(outDir, 'panel-options.png') });
+  const [file] = await downloadAll(p, 1);
+  const info = file && probe(file);
+  check(
+    'master 360p → MP4 with video and audio',
+    file?.endsWith('_360p.mp4') && near(info.duration, 12) && info.streams.join() === 'audio,video 640x360' && !info.decodeErrors,
+    file && `${path.basename(file)} ${JSON.stringify(info)}`,
+  );
+  await p.locator('#svd-host .file').waitFor();
+  await checkRendered(p, 'done');
+  await p.screenshot({ path: path.join(outDir, 'panel-done.png') });
+  await p.close();
+}
+
+// --- Master playlist, second quality ---
+{
+  const p = await openPanel();
+  await loadUrl(p, `${CDN}/master/master.m3u8`);
+  await p.locator('#svd-host .choice').nth(1).click();
+  await p.locator('#svd-host button', { hasText: '下一步' }).click();
+  const [file] = await downloadAll(p, 1);
+  const info = file && probe(file);
+  check('master 180p → MP4 320x180', info && info.streams.includes('video 320x180') && near(info.duration, 12), JSON.stringify(info));
+  await p.close();
+}
+
+// --- AES-128 (also needs the page's Referer) ---
+for (const wantMp4 of [true, false]) {
+  const p = await openPanel();
+  await loadUrl(p, `${CDN}/aes/index.m3u8`);
+  await p.locator('#svd-host button', { hasText: '開始下載' }).waitFor();
+  if (!wantMp4) await p.locator('#svd-host .check input').uncheck();
+  const [file] = await downloadAll(p, 1);
+  const info = file && probe(file);
+  check(
+    `AES-128 encrypted → ${wantMp4 ? 'MP4' : 'TS'}`,
+    file?.endsWith(wantMp4 ? '.mp4' : '.ts') && near(info.duration, 12) && info.streams.length === 2 && !info.decodeErrors,
+    file && `${path.basename(file)} ${JSON.stringify(info)}`,
+  );
+  await p.close();
+}
+
+// --- fMP4 ---
+{
+  const p = await openPanel();
+  await loadUrl(p, `${CDN}/fmp4/index.m3u8`);
+  const [file] = await downloadAll(p, 1);
+  const info = file && probe(file);
+  check('fMP4 segments → MP4', file?.endsWith('.mp4') && near(info.duration, 12) && info.streams.length === 2 && !info.decodeErrors, JSON.stringify(info));
+  await p.close();
+}
+
+// --- Separate audio track ---
+{
+  const p = await openPanel();
+  await loadUrl(p, `${CDN}/sepaudio/master.m3u8`);
+  await p.locator('#svd-host button', { hasText: '下一步' }).click();
+  await p.locator('#svd-host button', { hasText: '開始下載' }).waitFor();
+  const files = await downloadAll(p, 2);
+  const infos = files.map((f) => ({ f: path.basename(f), ...probe(f) }));
+  const video = infos.find((i) => i.f.includes('_video'));
+  const audio = infos.find((i) => i.f.includes('_audio'));
+  check(
+    'separate audio track → video file + audio file',
+    video && audio && video.streams.join() === 'video 640x360' && audio.streams.join() === 'audio' && near(audio.duration, 12),
+    JSON.stringify(infos),
+  );
+  await p.close();
+}
+
+// --- Discontinuity ---
+{
+  const p = await openPanel();
+  await loadUrl(p, `${CDN}/disc/index.m3u8`);
+  const [file] = await downloadAll(p, 1);
+  const info = file && probe(file);
+  check('discontinuity → one continuous 12 s MP4', info && near(info.duration, 12, 1) && !info.decodeErrors, JSON.stringify(info));
+  await p.close();
+}
+
+// --- DRM ---
+{
+  const p = await openPanel();
+  await loadUrl(p, `${CDN}/drm/index.m3u8`);
+  const text = await p.locator('#svd-host .error').textContent();
+  check('refuses a DRM stream', /DRM/.test(text || ''), text);
+  await p.close();
+}
+
+// --- Live recording ---
+{
+  const p = await openPanel();
+  await loadUrl(p, `${CDN}/live/index.m3u8`);
+  const [file] = await downloadAll(p, 1, '開始錄影', async () => {
+    await p.waitForTimeout(7000);
+    await p.screenshot({ path: path.join(outDir, 'panel-live.png') });
+    await p.locator('#svd-host button', { hasText: '停止並儲存' }).click();
+  });
+  const info = file && probe(file);
+  check('live stream → records until stopped', info && info.duration >= 8 && info.streams.length === 2, JSON.stringify(info));
+  await p.close();
+}
+
+// --- Direct MP4 file ---
+{
+  const p = await openPanel();
+  const got = p.waitForEvent('download', { timeout: 20000 });
+  await p.locator('#svd-host .item', { hasText: 'clip.mp4' }).click();
+  const d = await got;
+  const target = path.join(outDir, `direct-${d.suggestedFilename()}`);
+  await d.saveAs(target);
+  const info = probe(target);
+  check('direct .mp4 file download', near(info.duration, 3), JSON.stringify(info));
+  await p.close();
+}
+
+await browser.close();
+cdn.close();
+page.close();
+const failed = results.filter((r) => !r.ok);
+console.log(`\n${results.length - failed.length}/${results.length} passed`);
+process.exit(failed.length ? 1 : 0);

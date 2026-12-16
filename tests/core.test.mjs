@@ -1,0 +1,162 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { parsePlaylist, buildIv, guessContainer, detectDrm } from '../src/core/m3u8.js';
+import { MediaDownloader, assemble } from '../src/core/engine.js';
+
+const MASTER = `#EXTM3U
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",NAME="English",LANGUAGE="en",DEFAULT=YES,URI="audio/en.m3u8"
+#EXT-X-STREAM-INF:BANDWIDTH=800000,RESOLUTION=640x360,CODECS="avc1.4d401e,mp4a.40.2",AUDIO="aud"
+low/index.m3u8
+#EXT-X-STREAM-INF:BANDWIDTH=2500000,RESOLUTION=1280x720,FRAME-RATE=29.970
+https://cdn.example.com/high/index.m3u8?token=a,b
+`;
+
+test('parses a master playlist and sorts variants by bandwidth', () => {
+  const p = parsePlaylist(MASTER, 'https://example.com/video/master.m3u8');
+  assert.equal(p.type, 'master');
+  assert.equal(p.variants.length, 2);
+  assert.equal(p.variants[0].height, 720);
+  assert.equal(p.variants[0].uri, 'https://cdn.example.com/high/index.m3u8?token=a,b');
+  assert.equal(p.variants[1].uri, 'https://example.com/video/low/index.m3u8');
+  assert.equal(p.variants[1].codecs, 'avc1.4d401e,mp4a.40.2');
+  assert.equal(p.variants[1].audioGroup, 'aud');
+  assert.equal(p.audio[0].uri, 'https://example.com/video/audio/en.m3u8');
+  assert.equal(p.audio[0].isDefault, true);
+  assert.equal(p.drm, null);
+});
+
+const MEDIA = `#EXTM3U
+#EXT-X-VERSION:3
+#EXT-X-TARGETDURATION:6
+#EXT-X-MEDIA-SEQUENCE:100
+#EXT-X-KEY:METHOD=AES-128,URI="key.bin"
+#EXTINF:6.0,
+seg100.ts
+#EXTINF:6.0,
+seg101.ts
+#EXT-X-DISCONTINUITY
+#EXT-X-KEY:METHOD=AES-128,URI="key2.bin",IV=0x000000000000000000000000000000FF
+#EXTINF:4.5,
+seg102.ts
+#EXT-X-KEY:METHOD=NONE
+#EXTINF:2,
+seg103.ts
+#EXT-X-ENDLIST
+`;
+
+test('parses a media playlist with keys, sequence numbers and discontinuities', () => {
+  const p = parsePlaylist(MEDIA, 'https://example.com/v/index.m3u8');
+  assert.equal(p.type, 'media');
+  assert.equal(p.segments.length, 4);
+  assert.equal(p.endList, true);
+  assert.equal(p.totalDuration, 18.5);
+  assert.deepEqual(
+    p.segments.map((s) => s.seq),
+    [100, 101, 102, 103],
+  );
+  assert.equal(p.segments[0].key.uri, 'https://example.com/v/key.bin');
+  assert.equal(p.segments[2].key.iv, '0x000000000000000000000000000000FF');
+  assert.equal(p.segments[2].discontinuity, true);
+  assert.equal(p.segments[3].key, null);
+  assert.equal(guessContainer(p), 'ts');
+  assert.equal(p.drm, null);
+});
+
+test('detects DRM keys', () => {
+  assert.match(detectDrm({ METHOD: 'SAMPLE-AES', KEYFORMAT: 'com.apple.streamingkeydelivery' }), /SAMPLE-AES/);
+  assert.match(detectDrm({ METHOD: 'AES-128', KEYFORMAT: 'urn:uuid:edef8ba9-79d6-4ace-a3c8-27dcd51d21ed' }), /urn:uuid/);
+  assert.equal(detectDrm({ METHOD: 'AES-128' }), null);
+  const p = parsePlaylist(
+    '#EXTM3U\n#EXT-X-KEY:METHOD=SAMPLE-AES,URI="skd://x",KEYFORMAT="com.apple.streamingkeydelivery"\n#EXTINF:4,\na.ts\n',
+    'https://e.com/a.m3u8',
+  );
+  assert.ok(p.drm);
+});
+
+test('parses fMP4 maps and byte ranges', () => {
+  const p = parsePlaylist(
+    `#EXTM3U
+#EXT-X-TARGETDURATION:4
+#EXT-X-MAP:URI="main.mp4",BYTERANGE="720@0"
+#EXTINF:4,
+#EXT-X-BYTERANGE:1000@720
+main.mp4
+#EXTINF:4,
+#EXT-X-BYTERANGE:2000
+main.mp4
+`,
+    'https://e.com/x/play.m3u8',
+  );
+  assert.equal(guessContainer(p), 'fmp4');
+  assert.deepEqual(p.segments[0].map.byterange, { length: 720, offset: 0 });
+  assert.deepEqual(p.segments[0].byterange, { length: 1000, offset: 720 });
+  assert.deepEqual(p.segments[1].byterange, { length: 2000, offset: 1720 });
+  assert.equal(p.endList, false);
+});
+
+test('builds AES IVs from the sequence number or the IV attribute', () => {
+  assert.deepEqual([...buildIv(null, 258)].slice(-2), [1, 2]);
+  assert.equal(buildIv(null, 258)[0], 0);
+  const iv = buildIv('0x0102', 0);
+  assert.deepEqual([...iv.slice(-2)], [1, 2]);
+});
+
+test('rejects text that is not a playlist', () => {
+  assert.throws(() => parsePlaylist('<html></html>', 'https://e.com/'));
+});
+
+test('downloads, decrypts and assembles AES-128 segments in order', async () => {
+  const keyBytes = crypto.getRandomValues(new Uint8Array(16));
+  const key = await crypto.subtle.importKey('raw', keyBytes, { name: 'AES-CBC' }, false, ['encrypt']);
+  const plain = [new Uint8Array([1, 2, 3]), new Uint8Array([4, 5, 6, 7]), new Uint8Array(40).fill(9)];
+  const files = new Map([['https://e.com/key.bin', keyBytes]]);
+  for (let i = 0; i < plain.length; i++) {
+    const iv = buildIv(null, 10 + i);
+    files.set(`https://e.com/s${i}.aac`, new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-CBC', iv }, key, plain[i])));
+  }
+  const media = parsePlaylist(
+    `#EXTM3U
+#EXT-X-TARGETDURATION:2
+#EXT-X-MEDIA-SEQUENCE:10
+#EXT-X-KEY:METHOD=AES-128,URI="key.bin"
+#EXTINF:2,
+s0.aac
+#EXTINF:2,
+s1.aac
+#EXTINF:2,
+s2.aac
+#EXT-X-ENDLIST`,
+    'https://e.com/a.m3u8',
+  );
+  let calls = 0;
+  const fetcher = async (url) => {
+    calls++;
+    // Answer out of order to check that the engine sorts the segments.
+    await new Promise((r) => setTimeout(r, url.includes('s0') ? 30 : 1));
+    const body = files.get(url);
+    return new Response(body, { status: 200 });
+  };
+  const progress = [];
+  const dl = new MediaDownloader({ fetcher, playlistUrl: 'https://e.com/a.m3u8', media, concurrency: 3, onProgress: (p) => progress.push(p) });
+  const result = await dl.download();
+  const out = assemble(result);
+  assert.equal(out.ext, 'aac');
+  const bytes = new Uint8Array(await out.blob.arrayBuffer());
+  assert.deepEqual([...bytes], [...plain[0], ...plain[1], ...plain[2]]);
+  assert.equal(calls, 4); // 3 segments + 1 key (the key is cached)
+  assert.equal(progress.at(-1).done, 3);
+});
+
+test('retries a failed segment', async () => {
+  const media = parsePlaylist('#EXTM3U\n#EXTINF:1,\na.mp3\n#EXT-X-ENDLIST', 'https://e.com/p.m3u8');
+  let tries = 0;
+  const fetcher = async () => {
+    tries++;
+    if (tries < 2) throw new TypeError('network error');
+    return new Response(new Uint8Array([7]));
+  };
+  const dl = new MediaDownloader({ fetcher, playlistUrl: 'https://e.com/p.m3u8', media, retries: 2 });
+  const out = assemble(await dl.download());
+  assert.equal(out.ext, 'mp3');
+  assert.equal(tries, 2);
+});

@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>串流影片下載器：安裝到 Android Chrome</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: system-ui, -apple-system, "Noto Sans TC", sans-serif; line-height: 1.6; color: #1a1a1a; background: #f6f7f9; }
+  main { max-width: 680px; margin: 0 auto; padding: 20px 16px 60px; }
+  h1 { font-size: 24px; line-height: 1.3; margin: 8px 0 4px; }
+  h2 { font-size: 19px; margin: 32px 0 8px; }
+  .sub { color: #555; margin: 0 0 16px; }
+  .card { background: #fff; border-radius: 14px; padding: 14px 16px; box-shadow: 0 1px 3px rgba(0,0,0,.08); margin: 12px 0; }
+  .warn { background: #fff4e5; border-left: 4px solid #f59e0b; }
+  .warn ul { margin: 0; padding-left: 20px; }
+  ol { padding-left: 22px; }
+  li { margin: 6px 0; }
+  code { background: #eef0f3; padding: 1px 5px; border-radius: 4px; }
+  .btn { display: block; width: 100%; border: 0; border-radius: 12px; padding: 14px; font-size: 17px; font-weight: 600; background: #1a73e8; color: #fff; text-align: center; text-decoration: none; cursor: pointer; margin: 10px 0; }
+  .btn.secondary { background: #fff; color: #1a73e8; border: 2px solid #1a73e8; }
+  .drag { display: inline-block; background: #1a73e8; color: #fff; padding: 10px 18px; border-radius: 10px; text-decoration: none; font-weight: 600; }
+  textarea { width: 100%; height: 120px; font: 12px/1.4 ui-monospace, monospace; border: 1px solid #ccc; border-radius: 10px; padding: 8px; }
+  #status { font-weight: 600; color: #0b8043; min-height: 1.6em; }
+  small { color: #666; }
+</style>
+</head>
+<body>
+<main>
+  <h1>串流影片下載器：安裝到 Android Chrome</h1>
+  <p class="sub">版本 __VERSION__。這個工具是一個書籤：你在影片頁面打開這個書籤，頁面底部就會彈出下載面板，列出頁面載入了的串流影片（HLS，即 .m3u8 格式），讓你揀畫質並儲存成 MP4。</p>
+
+  <div class="card warn">
+    <strong>使用前的三個提醒</strong>
+    <ul>
+      <li>這個工具只可以下載沒有 DRM 保護的影片。DRM 是版權加密，例如 Netflix、Disney+ 和 YouTube 付費內容都有 DRM，所以這些影片下載不到。</li>
+      <li>下載期間，你要保持影片分頁開啟，也不要讓螢幕關掉，否則 Android 可能暫停下載。</li>
+      <li>工具先把整條影片存在手機記憶體，然後才儲存成檔案。所以影片超過 1.5 GB 時，分頁有可能當機；遇到這個情況，請選較低的畫質。</li>
+    </ul>
+  </div>
+
+  <h2>安裝方法一：在 Android 手機直接安裝</h2>
+  <ol>
+    <li>按下面的「複製書籤代碼」按鈕。書籤代碼大約有 __SIZE_KB__ KB 長，這是正常的，因為代碼包含了轉換 MP4 的程式。</li>
+    <li>在 Chrome 打開任何一個網頁，按右上角的 <code>⋮</code>，再按 <code>☆</code>，把這個網頁加入書籤。</li>
+    <li>Chrome 底部會顯示「已加入書籤」，按旁邊的「編輯」。</li>
+    <li>把書籤的名稱改為 <code>vdl 下載影片</code>。名稱以 <code>vdl</code> 開頭，是為了讓你之後在網址列輸入 <code>vdl</code> 就找到這個書籤。</li>
+    <li>把書籤的網址欄全部刪除，然後貼上剛才複製的書籤代碼，再按返回儲存。</li>
+  </ol>
+  <button class="btn" id="copy">複製書籤代碼</button>
+  <p id="status"></p>
+  <p><small>如果「複製書籤代碼」按鈕沒有反應，請在下面的方格長按，選「全選」，再選「複製」。</small></p>
+  <textarea id="code" readonly>__BOOKMARKLET_TEXT__</textarea>
+
+  <h2>安裝方法二：在電腦 Chrome 安裝，再同步到手機</h2>
+  <p>如果手機的網址欄貼不到這麼長的代碼，就用這個方法。這個方法需要電腦和手機的 Chrome 登入同一個 Google 帳戶，而且開啟了書籤同步。</p>
+  <ol>
+    <li>在電腦用 Chrome 打開這一頁，並按 <code>Ctrl+Shift+B</code>（Mac 是 <code>⌘+Shift+B</code>）顯示書籤列。</li>
+    <li>把下面的藍色按鈕拖放到書籤列。</li>
+    <li>在書籤列對新書籤按右鍵，選「編輯」，把名稱改為 <code>vdl 下載影片</code>。</li>
+    <li>等候一至兩分鐘，Chrome 就會把書籤同步到手機。</li>
+  </ol>
+  <p><a class="drag" href="__BOOKMARKLET_HREF__" onclick="event.preventDefault(); alert('請把這個按鈕拖放到書籤列，不要直接按。');">vdl 下載影片</a></p>
+
+  <h2>下載影片的步驟</h2>
+  <ol>
+    <li>在 Chrome 打開有影片的網頁，然後播放影片幾秒。工具只找得到頁面已經載入的影片，所以要先播放。</li>
+    <li>按網址列，輸入 <code>vdl</code>，然後在建議清單中按有星號圖示的「vdl 下載影片」書籤。⚠️ 你一定要從建議清單按書籤，因為 Android Chrome 不會在書籤管理頁面執行書籤代碼。</li>
+    <li>頁面底部會彈出下載面板。按你要下載的影片（標示 <code>HLS</code> 的項目），再揀畫質。</li>
+    <li>按「開始下載」。下載完成後，Chrome 會把 MP4 檔案存到「下載」資料夾。</li>
+  </ol>
+
+  <h2>面板沒有列出影片時怎樣做？</h2>
+  <ul>
+    <li>如果你未播放影片，請先播放影片幾秒，再按面板上的「重新偵測」。</li>
+    <li>如果面板提示「這個頁面有來自其他網站的播放器框架」，即是影片播放器放在另一個網站的框架內，所以工具讀取不到。請按面板上的連結，在新分頁開啟播放器，播放影片後再執行一次書籤。</li>
+    <li>如果你已經知道 .m3u8 網址，可以把網址貼到面板底部的方格，再按「載入」。</li>
+    <li>如果按書籤之後完全沒有面板彈出，可能是這個網站的安全設定（Content Security Policy）禁止書籤執行。這種情況工具處理不到。</li>
+  </ul>
+</main>
+<script>
+  const status = document.getElementById('status');
+  const code = document.getElementById('code');
+  document.getElementById('copy').addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(code.value);
+      status.textContent = '已複製書籤代碼。請按照上面第 2 至第 5 步建立書籤。';
+    } catch {
+      code.focus();
+      code.select();
+      const ok = document.execCommand && document.execCommand('copy');
+      status.textContent = ok ? '已複製書籤代碼。請按照上面第 2 至第 5 步建立書籤。' : '瀏覽器不准許自動複製。請在下面的方格長按，選「全選」，再選「複製」。';
+    }
+  });
+</script>
+</body>
+</html>
