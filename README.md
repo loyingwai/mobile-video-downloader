@@ -4,12 +4,12 @@
 
 這是一個書籤小程式（bookmarklet），即是一個以 `javascript:` 開頭的 Chrome 書籤。你在影片頁面打開這個書籤，頁面底部就會彈出下載面板。面板會列出頁面載入了的串流影片，讓你揀畫質，然後把影片儲存成一個 MP4 檔案。功能參考了瀏覽器擴充功能 HLS Downloader。
 
-建立者：Lo Sir（由 Claude Code 協助編寫），2026-12-16。目前版本：0.4.1。
+建立者：Lo Sir（由 Claude Code 協助編寫），2026-12-16。目前版本：0.4.2。
 
 ## 三個提醒
 
 1. **這個工具只可以下載沒有 DRM 保護的影片。** DRM 是版權加密，例如 Netflix、Disney+ 和 YouTube 付費內容都有 DRM。工具遇到 DRM 會停止，並顯示原因；工具不會嘗試破解 DRM。
-2. **更新下載器之後，要 build、commit、push，然後執行 `npm run purge`。手機上的載入器書籤不用更改。** 載入器書籤從 jsDelivr 載入 repo 預設分支的 `dist/bookmarklet-full.js`，所以 push 之後，載入器就會執行新版本。但是 jsDelivr 會把分支上的檔案保留最多 12 小時，所以 push 之後要執行 `npm run purge`。這個 script 會叫 jsDelivr 清除舊檔案，然後每 30 秒核對 jsDelivr 的檔案是否和本機的檔案相同，直到相同為止（通常要一至兩分鐘，最多等 5 分鐘）。載入器每分鐘在網址後面加一個不同的 `?t=` 數值，所以手機 Chrome 也不會用暫存的舊檔案。⚠️ 精簡版和完整版書籤保存的是整份代碼，所以這兩個版本仍然要重新安裝書籤。⚠️ 如果你改了 mux.js 的版本，也要同步更新 `src/bookmarklet/mux-cdn.js` 內的 `MUX_URL` 和 `MUX_INTEGRITY`，否則精簡版會載入不到轉換程式。
+2. **更新下載器之後，只需要 build、commit、push。手機上的載入器書籤不用更改。** 載入器每次執行時，會先向 GitHub API 查詢 repo 預設分支的最新 commit（GitHub 最多暫存這份資料 60 秒），再從 jsDelivr 載入這個 commit 的 `dist/bookmarklet-full.js`。每個 commit 的網址都不同，所以 jsDelivr 不會送出舊版本。⚠️ 所以每次 push 之前，`dist/` 內的檔案必須已經用最新的 `src/` build 好，並且一起 commit，否則載入器會執行舊的 `dist/bookmarklet-full.js`。⚠️ 精簡版和完整版書籤保存的是整份代碼，所以這兩個版本仍然要重新安裝書籤。⚠️ 如果你改了 mux.js 的版本，也要同步更新 `src/bookmarklet/mux-cdn.js` 內的 `MUX_URL` 和 `MUX_INTEGRITY`，否則精簡版會載入不到轉換程式。
 3. **工具先把整條影片存在手機記憶體，然後才儲存成檔案。** 所以影片超過 1.5 GB 時，Chrome 分頁有可能當機。
 
 ## 依賴
@@ -31,7 +31,7 @@ Android 版 Chrome 不支援擴充功能（2026 年 12 月仍然如此），所�
 
 | 版本 | 檔案 | 大小 | 分別 |
 |---|---|---|---|
-| 載入器（建議） | `dist/loader.txt` | 大約 1,500 個字 | 書籤只負責從 jsDelivr 載入 repo 預設分支的 `dist/bookmarklet-full.js`，再在頁面執行。因為網址固定，所以下載器更新後，你不用更改手機上的書籤。⚠️ 代價是任何人只要可以 push 到這個 repo 的預設分支，就可以改變載入器執行的程式；0.3.5 或之前的載入器指向一個固定 commit，所以沒有這個風險。⚠️ 這個做法需要 repo 是公開的，因為 jsDelivr 讀取不到私人 repo 的檔案。如果網站的安全設定禁止載入 jsDelivr 的程式，載入器會顯示「載入不到下載器（網站禁止或網絡問題）」，整個工具都不會運作。 |
+| 載入器（建議） | `dist/loader.txt` | 大約 1,800 個字 | 書籤先向 GitHub API 查詢預設分支的最新 commit，再從 jsDelivr 載入這個 commit 的 `dist/bookmarklet-full.js`，然後在頁面執行。所以下載器更新後，你不用更改手機上的書籤。如果 GitHub API 未能回覆，載入器會改為載入預設分支的網址；jsDelivr 會暫存這個網址最多 12 小時，所以這時你有可能用到舊版本。⚠️ 代價是任何人只要可以 push 到這個 repo 的預設分支，就可以改變載入器執行的程式；0.3.5 或之前的載入器指向一個固定 commit，所以沒有這個風險。⚠️ 這個做法需要 repo 是公開的，因為 jsDelivr 讀取不到私人 repo 的檔案。 |
 | 精簡版 | `dist/bookmarklet.txt` | 大約 31 KB | 工具要把 TS 轉換成 MP4 時，才從 jsDelivr 載入 mux.js。瀏覽器會用 SRI 雜湊值核對這個檔案，即是如果 jsDelivr 上的檔案被人改動過，瀏覽器就會拒絕執行。如果網站的安全設定禁止載入 jsDelivr 的程式，工具會改為儲存 TS 檔，並在面板說明原因。 |
 | 完整版 | `dist/bookmarklet-full.txt` | 大約 96 KB | mux.js 已經在書籤代碼內，所以在任何網站都可以轉換成 MP4。但是代碼很長，第一次安裝時未能由電腦 Chrome 同步到手機。 |
 
@@ -105,7 +105,7 @@ Android 版 Chrome 不支援擴充功能（2026 年 12 月仍然如此），所�
 | `src/bookmarklet/style.js` | 下載面板的樣式。樣式放在 Shadow DOM 內，所以網頁本身的 CSS 不會影響面板。 |
 | `src/install.html` | 安裝頁的範本。`npm run build` 會把書籤代碼填入這個範本，產生 `dist/install.html`。 |
 | `scripts/build.mjs` | 打包三個版本的書籤代碼，並產生 `dist/` 內的安裝頁。⚠️ 載入器的 jsDelivr 網址寫在這個檔案內；如果 repo 改名或轉移，要同步修改這個網址，以及 `scripts/purge.mjs` 內的網址。 |
-| `scripts/purge.mjs` | 叫 jsDelivr 清除 `dist/bookmarklet-full.js` 的舊檔案。目的：push 之後幾分鐘內，載入器就會執行新版本，而不是最多 12 小時後。 |
+| `scripts/purge.mjs` | 叫 jsDelivr 清除預設分支網址上的舊 `dist/bookmarklet-full.js`，並等到 jsDelivr 送出新檔案（最多等 5 分鐘）。目的：GitHub API 未能回覆時，載入器會用預設分支的網址，這個 script 可以令這個後備網址也送出新版本。這個步驟不是必須的；jsDelivr 有時在 5 分鐘內仍然送出舊檔案，最遲 12 小時後才更新。 |
 | `src/core/progressive.js` | 把分段式 MP4 整理成有完整索引的一般 MP4。目的：令播放器可以跳轉到指定時間。 |
 | `tests/core.test.mjs` | 單元測試：播放清單解析、解密、重試和合併。 |
 | `tests/e2e/` | 端對端測試：用 ffmpeg 產生 8 種測試影片，再用 Chromium 模擬 Android 手機（Pixel 7）執行書籤，並用 ffprobe 檢查下載回來的檔案。 |
@@ -124,4 +124,4 @@ npm test
 npm run test:e2e
 ```
 
-端對端測試會分別測試三個版本：精簡版 25 項，完整版 23 項，載入器 28 項。三個版本都會檢查偵測影片、揀畫質、AES-128 解密、fMP4、聲音和畫面分開的影片、廣告插入（包括廣告和正片的編碼設定不同時，工具要分成兩個可以完整播放的檔案）、MP4 檔頭寫的長度是否等於影片的真實長度、MP4 檔是否已經整理成有索引的一般 MP4、DRM 拒絕下載、直播錄影、直接影片檔（包括 MKV），以及儲存檔案：測試頁會攔截頁面上所有連結的點擊，用來模擬會攔截連結的網站，而工具仍然要儲存得到檔案。測試也會檢查很長的中文標題會不會產生過長的檔名，以及「分享到其他 App」按鈕交出的檔案是否正確。精簡版另外檢查兩項：工具有沒有從 jsDelivr 載入 mux.js，以及 jsDelivr 被封鎖時工具會不會改為儲存 TS 檔並說明原因。載入器另外檢查五項：載入器有沒有從 jsDelivr 載入下載器；jsDelivr 被封鎖時載入器會不會顯示提示；在要求通行碼（nonce）和要求 Trusted Types 的兩種 CSP 網站，面板能不能出現並有正確的樣式；以及在只准許網站自己程式的 CSP 網站，載入器會不會顯示影片網址讓使用者複製。測試的截圖存在 `.e2e-out/`。
+端對端測試會分別測試三個版本：精簡版 25 項，完整版 23 項，載入器 29 項。三個版本都會檢查偵測影片、揀畫質、AES-128 解密、fMP4、聲音和畫面分開的影片、廣告插入（包括廣告和正片的編碼設定不同時，工具要分成兩個可以完整播放的檔案）、MP4 檔頭寫的長度是否等於影片的真實長度、MP4 檔是否已經整理成有索引的一般 MP4、DRM 拒絕下載、直播錄影、直接影片檔（包括 MKV），以及儲存檔案：測試頁會攔截頁面上所有連結的點擊，用來模擬會攔截連結的網站，而工具仍然要儲存得到檔案。測試也會檢查很長的中文標題會不會產生過長的檔名，以及「分享到其他 App」按鈕交出的檔案是否正確。精簡版另外檢查兩項：工具有沒有從 jsDelivr 載入 mux.js，以及 jsDelivr 被封鎖時工具會不會改為儲存 TS 檔並說明原因。載入器另外檢查六項：載入器有沒有先向 GitHub API 查詢最新 commit，再從 jsDelivr 載入這個 commit 的下載器；GitHub API 不能連線時，載入器會不會改為載入預設分支的網址；jsDelivr 被封鎖時載入器會不會顯示提示；在要求通行碼（nonce）和要求 Trusted Types 的兩種 CSP 網站，面板能不能出現並有正確的樣式；以及在只准許網站自己程式的 CSP 網站，載入器會不會顯示影片網址讓使用者複製。測試的截圖存在 `.e2e-out/`。

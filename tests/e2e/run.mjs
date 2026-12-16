@@ -141,8 +141,18 @@ await context.addInitScript(() => {
 // The loader's /gh/ request gets dist/bookmarklet-full.js, as jsDelivr serves it from the repo.
 let cdnRequests = 0;
 let loaderRequests = 0;
+let pinnedRequests = 0;
+// The loader asks the GitHub API (JSON-P) for the newest commit; answer with a fixed commit.
+const FAKE_SHA = 'abcdef0123456789abcdef0123456789abcdef01';
+let apiRequests = 0;
+await context.route('https://api.github.com/**', async (route) => {
+  apiRequests++;
+  const callback = new URL(route.request().url()).searchParams.get('callback');
+  await route.fulfill({ status: 200, body: `/**/${callback}({"meta":{"status":200},"data":{"sha":"${FAKE_SHA}"}})`, headers: { 'Content-Type': 'application/javascript; charset=utf-8' } });
+});
 await context.route('https://cdn.jsdelivr.net/**', async (route) => {
-  const isLoader = /\/gh\/loyingwai\/mobile-video-downloader\/dist\/bookmarklet-full\.js\?t=\d+$/.test(route.request().url());
+  const isLoader = /\/gh\/loyingwai\/mobile-video-downloader(@[0-9a-f]{40})?\/dist\/bookmarklet-full\.js$/.test(route.request().url());
+  if (isLoader && route.request().url().includes('@' + FAKE_SHA)) pinnedRequests++;
   if (isLoader) loaderRequests++;
   else cdnRequests++;
   const body = await readFile(path.join(root, isLoader ? 'dist/bookmarklet-full.js' : 'node_modules/mux.js/dist/mux-mp4.min.js'));
@@ -460,7 +470,22 @@ if (BUILD === 'lite') {
 
 // --- Loader: jsDelivr blocked ---
 if (BUILD === 'loader') {
-  check('loader fetched the downloader from jsDelivr', loaderRequests > 0 && cdnRequests === 0, `${loaderRequests} loader requests, ${cdnRequests} mux requests`);
+  check(
+    'loader asked GitHub for the newest commit and loaded that commit from jsDelivr',
+    apiRequests > 0 && pinnedRequests > 0 && pinnedRequests === loaderRequests && cdnRequests === 0,
+    `${apiRequests} API requests, ${pinnedRequests} of ${loaderRequests} loader requests pinned, ${cdnRequests} mux requests`,
+  );
+  {
+    // When the GitHub API cannot be reached, the loader falls back to the default branch.
+    const p = await context.newPage();
+    await p.route('https://api.github.com/**', (route) => route.abort('blockedbyclient'));
+    const before = loaderRequests - pinnedRequests;
+    await p.goto(`${PAGE}/`);
+    await p.evaluate((u) => { location.href = u; }, bookmarklet);
+    const ok = await p.locator('#svd-host .panel').waitFor({ timeout: 15000 }).then(() => true, () => false);
+    check('without the GitHub API, the loader loads the default branch instead', ok && loaderRequests - pinnedRequests > before, `panel ${ok}`);
+    await p.close();
+  }
   const p = await context.newPage();
   await p.route('https://cdn.jsdelivr.net/**', (route) => route.abort('blockedbyclient'));
   await p.goto(`${PAGE}/`);

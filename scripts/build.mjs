@@ -45,12 +45,9 @@ async function buildVersion(muxLoader, name) {
 const lite = await buildVersion('mux-cdn.js', 'bookmarklet');
 const full = await buildVersion('mux-bundled.js', 'bookmarklet-full');
 
-// Loader: see src/loader/loader.js. It loads dist/bookmarklet-full.js from jsDelivr, from
-// the default branch of the public GitHub repo, so the bookmark never needs to change when
-// the downloader is updated.
-// ⚠️ After every push, run npm run purge, because jsDelivr keeps a branch file for up to
-// 12 hours. The ?t= value changes every minute, so the phone's browser cache (7 days)
-// never serves an old copy either.
+// Loader: see src/loader/loader.js. It asks the GitHub API for the newest commit on the
+// default branch, then loads dist/bookmarklet-full.js of that commit from jsDelivr, so the
+// bookmark never needs to change when the downloader is updated.
 const loaderCode = (
   await transform(await readFile(path.join(root, 'src/loader/loader.js'), 'utf8'), {
     minify: true,
