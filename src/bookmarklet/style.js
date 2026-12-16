@@ -14,6 +14,7 @@ export const STYLE = `
 button { font: inherit; cursor: pointer; }
 .icon { border: 0; background: #f2f2f2; border-radius: 50%; width: 36px; height: 36px; font-size: 22px; line-height: 1; color: #333; }
 .btn { white-space: nowrap; flex: none; border: 1px solid #ccc; background: #fff; color: #1a1a1a; border-radius: 10px; padding: 10px 16px; min-height: 44px; }
+a.btn { display: flex; align-items: center; justify-content: center; text-decoration: none; }
 .btn.primary { background: #1a73e8; border-color: #1a73e8; color: #fff; width: 100%; margin-top: 12px; font-weight: 600; }
 .row { display: flex; gap: 8px; margin-top: 12px; align-items: center; }
 .row .btn.primary { margin-top: 0; flex: 1; width: auto; }

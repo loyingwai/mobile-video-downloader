@@ -61,16 +61,6 @@ function safeFileName(name) {
   return cleaned || 'video';
 }
 
-function saveBlob(blob, filename) {
-  const url = URL.createObjectURL(blob);
-  const a = h('a', { href: url, download: filename, style: 'display:none' });
-  document.body.append(a);
-  a.click();
-  a.remove();
-  // Keep the URL alive for a while: Android Chrome reads it after the click returns.
-  setTimeout(() => URL.revokeObjectURL(url), 10 * 60 * 1000);
-}
-
 class Panel {
   constructor() {
     this.host = h('div', { id: 'svd-host' });
@@ -94,6 +84,7 @@ class Panel {
     this.detector.scan();
     this.view = 'list';
     this.active = null; // running downloaders
+    this.savedUrls = []; // blob: URLs of finished files, kept until the panel closes
     this.renderList();
   }
 
@@ -109,6 +100,10 @@ class Panel {
       if (!confirm('影片仍在下載中。關閉面板會取消下載，確定要關閉嗎？')) return;
       this.active.forEach((d) => d.cancel());
       this.active = null;
+    }
+    if (this.savedUrls.length) {
+      if (!confirm('關閉面板後，工具會清除已下載的影片，你要重新下載才可以再儲存。如果你未在 Chrome 的下載清單看到檔案，請先按「儲存檔案」。確定要關閉嗎？')) return;
+      this.releaseFiles();
     }
     this.host.style.display = 'none';
     this.view = 'list';
@@ -360,6 +355,7 @@ class Panel {
 
   // ---------- View 4: progress ----------
   async startDownload({ videoUrl, media, label, height, audio, wantMp4, concurrency, back }) {
+    this.releaseFiles();
     this.view = 'progress';
     const live = !media.endList;
     const bar = h('div', { class: 'bar-fill' });
@@ -488,6 +484,7 @@ class Panel {
 
   // ---------- Direct video files (.mp4 etc.) ----------
   async openFile(url) {
+    this.releaseFiles();
     this.view = 'progress';
     const stats = h('p', { class: 'stats' }, '準備中…');
     const bar = h('div', { class: 'bar-fill' });
@@ -523,24 +520,45 @@ class Panel {
     }
   }
 
+  /** Free the memory of finished files. Called when the panel closes or a new download starts. */
+  releaseFiles() {
+    for (const url of this.savedUrls.splice(0)) URL.revokeObjectURL(url);
+  }
+
   // ---------- View 5: done ----------
   renderDone(files, log, back) {
     this.view = 'done';
-    for (const f of files) saveBlob(f.blob, f.name);
+    // The download links live inside the panel's Shadow DOM. Some sites listen to
+    // every link click on the page (for example to switch pages without reloading)
+    // and cancel it; such a listener only sees the panel, not the link, so it
+    // cannot cancel the download.
+    // The blob: URLs stay valid until the panel closes, so a late "Download"
+    // tap on Chrome's prompt still finds the file.
+    const links = files.map((f) => {
+      const url = URL.createObjectURL(f.blob);
+      this.savedUrls.push(url);
+      return h('a', { class: 'btn primary save', href: url, download: f.name }, '儲存檔案');
+    });
     this.frame('完成', [
-      h('p', {}, '工具已經把影片交給 Chrome 下載。如果 Chrome 沒有開始下載，請按下面的按鈕再儲存一次。'),
-      files.map((f) =>
-        h(
-          'div',
-          { class: 'file' },
-          h('span', { class: 'name' }, `${f.name}（${formatBytes(f.blob.size)}）`),
-          h('button', { class: 'btn primary', onclick: () => saveBlob(f.blob, f.name) }, '再儲存一次'),
-        ),
+      h('p', {}, '下載完成。工具已經請 Chrome 儲存下面的檔案。'),
+      h('p', { class: 'warn' }, '⚠️ 如果 Chrome 底部彈出「下載檔案？」的提示，請按「下載」，否則檔案不會儲存。'),
+      files.map((f, i) =>
+        h('div', { class: 'file' }, h('span', { class: 'name' }, `${f.name}（${formatBytes(f.blob.size)}）`), links[i]),
+      ),
+      h(
+        'p',
+        { class: 'hint' },
+        '檔案會存到手機的「Download」（下載）資料夾。你可以在 Chrome 按右上角的 ⋮，再按「下載」，查看檔案有沒有儲存。',
+      ),
+      h(
+        'p',
+        { class: 'hint' },
+        '如果 Chrome 的下載清單沒有這個檔案，請按「儲存檔案」。在你關閉這個面板之前，工具會一直保留影片，所以你可以隨時再按「儲存檔案」。',
       ),
       log && log.childNodes.length ? log : null,
       h('button', { class: 'btn', onclick: () => (back ? back() : this.renderList()) }, '返回'),
     ]);
-    window.__svdLastFiles = files; // used by the automated tests
+    for (const a of links) a.click();
   }
 
   showError(message, back, log) {

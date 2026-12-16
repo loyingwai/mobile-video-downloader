@@ -87,6 +87,9 @@ const PAGE_HTML = `<!DOCTYPE html><html><head><meta charset="utf-8">
 <script>
 // Simulates a video player that loads playlists from the CDN.
 const urls = ['master/master.m3u8','aes/index.m3u8','fmp4/index.m3u8','sepaudio/master.m3u8','disc/index.m3u8','drm/index.m3u8','live/index.m3u8','clip.mkv'];
+// Like a site whose router cancels every link click on the page.
+// The panel's download links must still work.
+document.addEventListener('click', (e) => { if (e.target.closest && e.target.closest('a')) { e.preventDefault(); window.blockedClicks = (window.blockedClicks || 0) + 1; } }, true);
 // Like a site that uses RequireJS: mux.js must still load as window.muxjs.
 window.define = function () {}; window.define.amd = {};
 window.ready = Promise.all(urls.map(u => fetch('${CDN}/' + u).then(r => r.text())));
@@ -217,6 +220,23 @@ const near = (a, b, tol = 0.6) => Math.abs(a - b) <= tol;
   await p.locator('#svd-host .file').waitFor();
   await checkRendered(p, 'done');
   await p.screenshot({ path: path.join(outDir, 'panel-done.png') });
+  check('a site that cancels link clicks does not block the download', (await p.evaluate(() => window.blockedClicks || 0)) === 0);
+
+  // Wait past the old 10-minute limit is not practical, so check the blob: URL is still
+  // readable later and that the "儲存檔案" button saves the same file again.
+  const again = p.waitForEvent('download', { timeout: 10000 });
+  await p.locator('#svd-host a.save').click();
+  const d2 = await again;
+  const target2 = path.join(outDir, `again-${d2.suggestedFilename()}`);
+  await d2.saveAs(target2);
+  check('the 儲存檔案 button saves the file again', (await stat(target2)).size === (await stat(file)).size, d2.suggestedFilename());
+
+  // Closing the panel asks first, then frees the file.
+  const href = await p.locator('#svd-host a.save').getAttribute('href');
+  p.once('dialog', (dlg) => dlg.accept());
+  await p.locator('#svd-host button[title="關閉"]').click();
+  const freed = await p.evaluate((u) => fetch(u).then(() => false, () => true), href);
+  check('closing the panel asks first and frees the downloaded video', freed);
   await p.close();
 }
 
