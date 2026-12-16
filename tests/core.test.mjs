@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parsePlaylist, buildIv, guessContainer, detectDrm } from '../src/core/m3u8.js';
 import { MediaDownloader, assemble } from '../src/core/engine.js';
+import { classify, fileTypeFor } from '../src/bookmarklet/detect.js';
 
 const MASTER = `#EXTM3U
 #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",NAME="English",LANGUAGE="en",DEFAULT=YES,URI="audio/en.m3u8"
@@ -159,4 +160,14 @@ test('retries a failed segment', async () => {
   const out = assemble(await dl.download());
   assert.equal(out.ext, 'mp3');
   assert.equal(tries, 2);
+});
+
+test('detects MKV files and names them .mkv', () => {
+  assert.equal(classify('https://e.com/movie.mkv?token=1'), 'file');
+  assert.equal(classify('https://e.com/movie.MKV'), 'file');
+  assert.deepEqual(fileTypeFor('https://e.com/movie.mkv', 'application/octet-stream'), { ext: 'mkv', mime: 'video/x-matroska' });
+  assert.deepEqual(fileTypeFor('https://e.com/play?id=3', 'video/x-matroska'), { ext: 'mkv', mime: 'video/x-matroska' });
+  assert.deepEqual(fileTypeFor('https://e.com/play?id=3', 'video/webm; codecs=vp9'), { ext: 'webm', mime: 'video/webm' });
+  assert.deepEqual(fileTypeFor('https://e.com/clip.mp4', null), { ext: 'mp4', mime: 'video/mp4' });
+  assert.deepEqual(fileTypeFor('https://e.com/play?id=3', ''), { ext: 'mp4', mime: 'video/mp4' });
 });

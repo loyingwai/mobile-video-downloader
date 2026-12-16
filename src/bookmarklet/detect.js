@@ -7,7 +7,34 @@
 // to open in a new tab.
 
 const HLS_RE = /\.m3u8(?:[?#]|$)/i;
-const FILE_RE = /\.(mp4|m4v|webm|mov)(?:[?#]|$)/i;
+const FILE_RE = /\.(mp4|m4v|webm|mov|mkv)(?:[?#]|$)/i;
+
+// Container type → file extension and MIME type, used to name a downloaded file.
+const FILE_TYPES = [
+  { ext: 'mp4', mime: 'video/mp4', types: ['video/mp4'] },
+  { ext: 'm4v', mime: 'video/x-m4v', types: ['video/x-m4v'] },
+  { ext: 'webm', mime: 'video/webm', types: ['video/webm'] },
+  { ext: 'mov', mime: 'video/quicktime', types: ['video/quicktime'] },
+  { ext: 'mkv', mime: 'video/x-matroska', types: ['video/x-matroska', 'video/matroska', 'application/x-matroska', 'video/mkv'] },
+];
+
+/**
+ * Decide the extension for a direct video file.
+ * 1. The Content-Type the server sent, when it names a video type (for example
+ *    video/x-matroska → mkv). Servers that do not know the type send
+ *    application/octet-stream, which says nothing, so it is skipped.
+ * 2. The extension in the URL (for example .../clip.mkv?token=1 → mkv).
+ * 3. Otherwise mp4, the most common type.
+ */
+export function fileTypeFor(url, contentType) {
+  const type = String(contentType || '').split(';')[0].trim().toLowerCase();
+  const byType = FILE_TYPES.find((t) => t.types.includes(type));
+  if (byType) return { ext: byType.ext, mime: byType.mime };
+  const m = String(url).match(FILE_RE);
+  const byUrl = m && FILE_TYPES.find((t) => t.ext === m[1].toLowerCase());
+  if (byUrl) return { ext: byUrl.ext, mime: byUrl.mime };
+  return { ext: 'mp4', mime: 'video/mp4' };
+}
 const HLS_TYPES = /mpegurl/i;
 
 export function classify(url) {

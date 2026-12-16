@@ -1,6 +1,6 @@
 // Entry point of the bookmarklet. Opens a download panel inside the current page.
 
-import { StreamDetector } from './detect.js';
+import { StreamDetector, fileTypeFor } from './detect.js';
 import { STYLE } from './style.js';
 import { createPageFetcher, loadPlaylist, MediaDownloader, assemble, shortUrl } from '../core/engine.js';
 import { guessContainer } from '../core/m3u8.js';
@@ -512,8 +512,8 @@ class Panel {
         if (total) bar.style.width = `${((bytes / total) * 100).toFixed(1)}%`;
         stats.textContent = `${formatBytes(bytes)}${total ? ` / ${formatBytes(total)}` : ''}`;
       }
-      const ext = (url.match(/\.(mp4|m4v|webm|mov)(?:[?#]|$)/i) || [, 'mp4'])[1].toLowerCase();
-      const blob = new Blob(chunks, { type: res.headers.get('content-type') || 'video/mp4' });
+      const { ext, mime } = fileTypeFor(res.url || url, res.headers.get('content-type'));
+      const blob = new Blob(chunks, { type: mime });
       this.renderDone([{ blob, ext, name: `${name}.${ext}` }]);
     } catch (err) {
       this.showError(

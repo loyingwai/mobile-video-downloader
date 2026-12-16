@@ -25,14 +25,14 @@ const PAGE = 'http://127.0.0.1:8601';
 const CDN = 'http://127.0.0.1:8602';
 
 try {
-  await stat(path.join(fixtures, 'live/src.m3u8'));
+  await stat(path.join(fixtures, 'clip.mkv'));
 } catch {
   execFileSync(path.join(here, 'make-fixtures.sh'), { stdio: 'inherit' });
 }
 await rm(outDir, { recursive: true, force: true });
 await mkdir(outDir, { recursive: true });
 
-const TYPES = { '.m3u8': 'application/vnd.apple.mpegurl', '.ts': 'video/mp2t', '.m4s': 'video/iso.segment', '.mp4': 'video/mp4', '.key': 'application/octet-stream' };
+const TYPES = { '.m3u8': 'application/vnd.apple.mpegurl', '.ts': 'video/mp2t', '.m4s': 'video/iso.segment', '.mp4': 'video/mp4', '.mkv': 'video/x-matroska', '.key': 'application/octet-stream' };
 let liveStart = null;
 
 const cdn = http.createServer(async (req, res) => {
@@ -67,9 +67,12 @@ const cdn = http.createServer(async (req, res) => {
   if (live) file = `/live/src${String(Number(live[1])).padStart(3, '0')}.ts`;
   // A playlist URL without ".m3u8": only the Content-Type says what it is.
   if (file === '/master/stream-no-extension') file = '/master/v1.m3u8';
+  // An MKV video whose URL has no extension: only the Content-Type says it is MKV.
+  const mkvNoExt = file === '/media/stream-video';
+  if (mkvNoExt) file = '/clip.mkv';
   try {
     const data = await readFile(path.join(fixtures, path.normalize(file)));
-    const ext = path.extname(file);
+    const ext = mkvNoExt ? '.mkv' : path.extname(file);
     res.writeHead(200, { 'Content-Type': TYPES[ext] || 'application/octet-stream', 'Content-Length': data.length });
     res.end(data);
   } catch {
@@ -80,9 +83,10 @@ const cdn = http.createServer(async (req, res) => {
 const PAGE_HTML = `<!DOCTYPE html><html><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1"><title>測試影片：Test/Clip</title></head>
 <body><h1>Test page</h1><video src="${CDN}/clip.mp4" muted></video>
+<video src="${CDN}/media/stream-video" preload="none" muted></video>
 <script>
 // Simulates a video player that loads playlists from the CDN.
-const urls = ['master/master.m3u8','aes/index.m3u8','fmp4/index.m3u8','sepaudio/master.m3u8','disc/index.m3u8','drm/index.m3u8','live/index.m3u8'];
+const urls = ['master/master.m3u8','aes/index.m3u8','fmp4/index.m3u8','sepaudio/master.m3u8','disc/index.m3u8','drm/index.m3u8','live/index.m3u8','clip.mkv'];
 // Like a site that uses RequireJS: mux.js must still load as window.muxjs.
 window.define = function () {}; window.define.amd = {};
 window.ready = Promise.all(urls.map(u => fetch('${CDN}/' + u).then(r => r.text())));
@@ -182,7 +186,7 @@ const near = (a, b, tol = 0.6) => Math.abs(a - b) <= tol;
 {
   const p = await openPanel();
   const names = await p.locator('#svd-host .item .name').allTextContents();
-  const expected = ['master/master.m3u8', 'aes/index.m3u8', 'fmp4/index.m3u8', 'sepaudio/master.m3u8', 'disc/index.m3u8', 'live/index.m3u8', 'clip.mp4'];
+  const expected = ['master/master.m3u8', 'aes/index.m3u8', 'fmp4/index.m3u8', 'sepaudio/master.m3u8', 'disc/index.m3u8', 'live/index.m3u8', 'clip.mp4', 'clip.mkv', 'media/stream-video'];
   const missing = expected.filter((e) => !names.some((n) => n.endsWith(e)));
   check('detects playlists and the <video> file', missing.length === 0, missing.length ? `missing ${missing}` : `${names.length} items`);
   await p.evaluate(() => window.loadLater());
@@ -349,6 +353,27 @@ if (BUILD === 'loader') {
   await d.saveAs(target);
   const info = probe(target);
   check('direct .mp4 file download', near(info.duration, 3), JSON.stringify(info));
+  await p.close();
+}
+
+// --- Direct MKV files ---
+for (const [label, item] of [
+  ['.mkv URL', 'clip.mkv'],
+  ['URL without extension, Content-Type video/x-matroska', 'media/stream-video'],
+]) {
+  const p = await openPanel();
+  const got = p.waitForEvent('download', { timeout: 20000 });
+  await p.locator('#svd-host .item', { hasText: item }).click();
+  const d = await got;
+  const target = path.join(outDir, `direct-${d.suggestedFilename()}`);
+  await d.saveAs(target);
+  const format = execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'format=format_name', '-of', 'csv=p=0', target]).toString().trim();
+  const info = probe(target);
+  check(
+    `direct MKV file (${label}) → saved as .mkv`,
+    target.endsWith('.mkv') && format.includes('matroska') && near(info.duration, 4) && info.streams.join() === 'audio,video 320x180',
+    `${d.suggestedFilename()} ${format} ${JSON.stringify(info)}`,
+  );
   await p.close();
 }
 

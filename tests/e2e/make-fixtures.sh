@@ -67,4 +67,8 @@ ffmpeg -loglevel error -f lavfi -i "testsrc2=size=640x360:rate=25:duration=120" 
 # 8. Direct MP4 file.
 ffmpeg -loglevel error -f lavfi -i "testsrc2=size=320x180:rate=25:duration=3" -c:v libx264 -preset ultrafast "$OUT/clip.mp4"
 
+# 9. Direct MKV file.
+ffmpeg -loglevel error -f lavfi -i "testsrc2=size=320x180:rate=25:duration=4" -f lavfi -i "sine=frequency=550:duration=4" \
+  -c:v libx264 -preset ultrafast -c:a aac "$OUT/clip.mkv"
+
 echo "fixtures ready"
