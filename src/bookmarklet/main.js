@@ -52,13 +52,41 @@ function variantLabel(v) {
   return parts.join(' · ');
 }
 
+// Android refuses file names longer than 255 bytes, and one Chinese character takes
+// 3 bytes. A long Chinese page title (for example 80 characters = 240 bytes) plus
+// "_1080p.mp4" and Chrome's " (1)" for a repeated name goes over that limit, and
+// Chrome then reports "下載操作失敗". So the title part is cut to 90 bytes.
+const MAX_NAME_BYTES = 90;
+const utf8 = new TextEncoder();
+
 function safeFileName(name) {
   const cleaned = String(name || '')
     .replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ')
     .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, 80);
-  return cleaned || 'video';
+    .trim();
+  let out = '';
+  for (const ch of cleaned) {
+    if (utf8.encode(out + ch).length > MAX_NAME_BYTES) break;
+    out += ch;
+  }
+  return out.trim().replace(/[. ]+$/, '') || 'video';
+}
+
+/** Local date and time such as 20261216-1530, so that every download gets a new name. */
+function timeStamp() {
+  const d = new Date();
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}`;
+}
+
+/** Share a finished file to another app (Files, Google Drive …) with Android's share sheet. */
+function shareableFile(f) {
+  try {
+    const file = new File([f.blob], f.name, { type: f.blob.type });
+    return navigator.canShare && navigator.canShare({ files: [file] }) ? file : null;
+  } catch {
+    return null;
+  }
 }
 
 class Panel {
@@ -457,7 +485,7 @@ class Panel {
         })
       : Promise.resolve(null);
 
-    const base = safeFileName(document.title) + (height ? `_${height}p` : '');
+    const base = `${safeFileName(document.title)}${height ? `_${height}p` : ''}_${timeStamp()}`;
     try {
       const [videoResult, audioResult] = await Promise.all(downloaders.map((d) => d.download()));
       stats.textContent = '下載完成，正在合併檔案…';
@@ -494,7 +522,11 @@ class Panel {
       stats,
       h('button', { class: 'btn', onclick: () => controller.abort() }, '取消'),
     ]);
-    const name = safeFileName(decodeURIComponent(shortUrl(url)).replace(/\.[a-z0-9]+$/i, '')) || safeFileName(document.title);
+    let fromUrl = '';
+    try {
+      fromUrl = decodeURIComponent(shortUrl(url)).replace(/\.[a-z0-9]+$/i, '');
+    } catch {}
+    const name = `${safeFileName(fromUrl || document.title)}_${timeStamp()}`;
     try {
       const res = await this.fetcher(url, { signal: controller.signal });
       const total = Number(res.headers.get('content-length')) || 0;
@@ -539,12 +571,42 @@ class Panel {
       this.savedUrls.push(url);
       return h('a', { class: 'btn primary save', href: url, download: f.name }, '儲存檔案');
     });
+    const shareMsg = h('p', { class: 'hint share-msg' });
+    const shareButtons = files.map((f) => {
+      const file = shareableFile(f);
+      if (!file) return null;
+      return h(
+        'button',
+        {
+          class: 'btn share',
+          onclick: async () => {
+            try {
+              await navigator.share({ files: [file], title: f.name });
+              shareMsg.textContent = '已經把影片交給你選擇的 App。請在那個 App 確認影片已經儲存。';
+            } catch (err) {
+              if (err && err.name === 'AbortError') return; // the user closed the share sheet
+              shareMsg.textContent = `分享失敗：${err && err.message ? err.message : err}`;
+            }
+          },
+        },
+        '分享到其他 App',
+      );
+    });
+    const canShare = shareButtons.some(Boolean);
     this.frame('完成', [
       h('p', {}, '下載完成。工具已經請 Chrome 儲存下面的檔案。'),
       h('p', { class: 'warn' }, '⚠️ 如果 Chrome 底部彈出「下載檔案？」的提示，請按「下載」，否則檔案不會儲存。'),
+      h('p', { class: 'warn' }, '⚠️ 請等 Chrome 的下載清單顯示下載完成，才關閉這個面板。關閉面板會清除影片，如果 Chrome 未儲存完，檔案就會儲存失敗。'),
       files.map((f, i) =>
-        h('div', { class: 'file' }, h('span', { class: 'name' }, `${f.name}（${formatBytes(f.blob.size)}）`), links[i]),
+        h(
+          'div',
+          { class: 'file' },
+          h('span', { class: 'name' }, `${f.name}（${formatBytes(f.blob.size)}）`),
+          links[i],
+          shareButtons[i],
+        ),
       ),
+      shareMsg,
       h(
         'p',
         { class: 'hint' },
@@ -553,7 +615,9 @@ class Panel {
       h(
         'p',
         { class: 'hint' },
-        '如果 Chrome 的下載清單沒有這個檔案，請按「儲存檔案」。在你關閉這個面板之前，工具會一直保留影片，所以你可以隨時再按「儲存檔案」。',
+        canShare
+          ? '如果 Chrome 顯示「下載操作失敗」，請按「分享到其他 App」，再選一個可以儲存檔案的 App，例如 Google Drive 或「檔案」App。在你關閉這個面板之前，工具會一直保留影片，所以你可以隨時再按「儲存檔案」或「分享到其他 App」。'
+          : '如果 Chrome 的下載清單沒有這個檔案，請按「儲存檔案」。在你關閉這個面板之前，工具會一直保留影片，所以你可以隨時再按「儲存檔案」。',
       ),
       log && log.childNodes.length ? log : null,
       h('button', { class: 'btn', onclick: () => (back ? back() : this.renderList()) }, '返回'),

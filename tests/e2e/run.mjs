@@ -109,6 +109,15 @@ const bookmarklet = await readFile(path.join(root, BUILDS[BUILD]), 'utf8');
 // Chromium needs a UTF-8 locale for Chinese file names. Android always has one.
 const browser = await chromium.launch({ env: { ...process.env, LANG: 'C.UTF-8', LC_ALL: 'C.UTF-8' } });
 const context = await browser.newContext({ ...devices['Pixel 7'], acceptDownloads: true });
+// Chromium on Linux has no share sheet. This stand-in accepts video files the way
+// Android Chrome does and records what the panel shares.
+await context.addInitScript(() => {
+  const ok = /\.(mp4|m4v|webm|mpeg|m4a|mp3)$/i;
+  navigator.canShare = (data) => !!(data && data.files && data.files.every((f) => ok.test(f.name)));
+  navigator.share = async (data) => {
+    window.sharedFiles = data.files.map((f) => ({ name: f.name, size: f.size, type: f.type }));
+  };
+});
 // The test machine reaches the internet only through a proxy that Chromium does not use,
 // so jsDelivr's copy of mux.js is served from node_modules. The file is identical
 // (checked with cmp), and the bookmarklet still checks its SRI hash.
@@ -214,7 +223,7 @@ const near = (a, b, tol = 0.6) => Math.abs(a - b) <= tol;
   const info = file && probe(file);
   check(
     'master 360p → MP4 with video and audio',
-    file?.endsWith('_360p.mp4') && near(info.duration, 12) && info.streams.join() === 'audio,video 640x360' && !info.decodeErrors,
+    /_360p_\d{8}-\d{4}\.mp4$/.test(file || '') && near(info.duration, 12) && info.streams.join() === 'audio,video 640x360' && !info.decodeErrors,
     file && `${path.basename(file)} ${JSON.stringify(info)}`,
   );
   await p.locator('#svd-host .file').waitFor();
@@ -230,6 +239,14 @@ const near = (a, b, tol = 0.6) => Math.abs(a - b) <= tol;
   const target2 = path.join(outDir, `again-${d2.suggestedFilename()}`);
   await d2.saveAs(target2);
   check('the 儲存檔案 button saves the file again', (await stat(target2)).size === (await stat(file)).size, d2.suggestedFilename());
+
+  await p.locator('#svd-host button.share').click();
+  const shared = await p.evaluate(() => window.sharedFiles);
+  check(
+    'the 分享到其他 App button shares the video file',
+    shared && shared[0].name === path.basename(file) && shared[0].size === (await stat(file)).size && shared[0].type === 'video/mp4',
+    JSON.stringify(shared),
+  );
 
   // Closing the panel asks first, then frees the file.
   const href = await p.locator('#svd-host a.save').getAttribute('href');
@@ -271,9 +288,15 @@ for (const wantMp4 of [true, false]) {
 // --- fMP4 ---
 {
   const p = await openPanel();
+  // A long Chinese title: Android refuses file names over 255 bytes.
+  await p.evaluate(() => {
+    document.title = '這是一個非常長的中文影片標題'.repeat(15);
+  });
   await loadUrl(p, `${CDN}/fmp4/index.m3u8`);
   const [file] = await downloadAll(p, 1);
   const info = file && probe(file);
+  const bytes = Buffer.byteLength(path.basename(file || ''));
+  check('a long Chinese title gives a short file name', bytes <= 120 && /^這是一個非常長/.test(path.basename(file || '')), `${bytes} bytes: ${path.basename(file || '')}`);
   check('fMP4 segments → MP4', file?.endsWith('.mp4') && near(info.duration, 12) && info.streams.length === 2 && !info.decodeErrors, JSON.stringify(info));
   await p.close();
 }

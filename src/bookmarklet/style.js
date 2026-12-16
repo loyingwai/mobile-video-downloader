@@ -53,6 +53,7 @@ select, .url { font: inherit; padding: 10px; border: 1px solid #ccc; border-radi
 .file { display: flex; flex-direction: column; gap: 6px; border: 1px solid #ddd; border-radius: 12px; padding: 10px 12px; margin: 10px 0; }
 .file .name { word-break: break-all; font-weight: 600; }
 .file .btn.primary { margin-top: 0; }
+.file .btn.share { width: 100%; }
 .frames { margin-top: 12px; }
 .frame-link { display: block; color: #1a73e8; word-break: break-all; margin: 6px 0; }
 @media (prefers-color-scheme: dark) {
