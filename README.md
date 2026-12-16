@@ -9,7 +9,7 @@
 ## 三個提醒
 
 1. **這個工具只可以下載沒有 DRM 保護的影片。** DRM 是版權加密，例如 Netflix、Disney+ 和 YouTube 付費內容都有 DRM。工具遇到 DRM 會停止，並顯示原因；工具不會嘗試破解 DRM。
-2. **更新下載器之後，要 build、commit、push，然後執行 `npm run purge`。手機上的載入器書籤不用更改。** 載入器書籤從 jsDelivr 載入 repo 預設分支的 `dist/bookmarklet-full.js`，所以 push 之後，載入器就會執行新版本。但是 jsDelivr 會把分支上的檔案保留最多 12 小時，所以 push 之後要執行 `npm run purge`，叫 jsDelivr 清除舊檔案。載入器每分鐘在網址後面加一個不同的 `?t=` 數值，所以手機 Chrome 也不會用暫存的舊檔案。⚠️ 精簡版和完整版書籤保存的是整份代碼，所以這兩個版本仍然要重新安裝書籤。⚠️ 如果你改了 mux.js 的版本，也要同步更新 `src/bookmarklet/mux-cdn.js` 內的 `MUX_URL` 和 `MUX_INTEGRITY`，否則精簡版會載入不到轉換程式。
+2. **更新下載器之後，要 build、commit、push，然後執行 `npm run purge`。手機上的載入器書籤不用更改。** 載入器書籤從 jsDelivr 載入 repo 預設分支的 `dist/bookmarklet-full.js`，所以 push 之後，載入器就會執行新版本。但是 jsDelivr 會把分支上的檔案保留最多 12 小時，所以 push 之後要執行 `npm run purge`。這個 script 會叫 jsDelivr 清除舊檔案，然後每 30 秒核對 jsDelivr 的檔案是否和本機的檔案相同，直到相同為止（通常要一至兩分鐘，最多等 5 分鐘）。載入器每分鐘在網址後面加一個不同的 `?t=` 數值，所以手機 Chrome 也不會用暫存的舊檔案。⚠️ 精簡版和完整版書籤保存的是整份代碼，所以這兩個版本仍然要重新安裝書籤。⚠️ 如果你改了 mux.js 的版本，也要同步更新 `src/bookmarklet/mux-cdn.js` 內的 `MUX_URL` 和 `MUX_INTEGRITY`，否則精簡版會載入不到轉換程式。
 3. **工具先把整條影片存在手機記憶體，然後才儲存成檔案。** 所以影片超過 1.5 GB 時，Chrome 分頁有可能當機。
 
 ## 依賴
@@ -103,7 +103,7 @@ Android 版 Chrome 不支援擴充功能（2026 年 12 月仍然如此），所�
 | `src/bookmarklet/style.js` | 下載面板的樣式。樣式放在 Shadow DOM 內，所以網頁本身的 CSS 不會影響面板。 |
 | `src/install.html` | 安裝頁的範本。`npm run build` 會把書籤代碼填入這個範本，產生 `dist/install.html`。 |
 | `scripts/build.mjs` | 打包三個版本的書籤代碼，並產生 `dist/` 內的安裝頁。⚠️ 載入器的 jsDelivr 網址寫在這個檔案內；如果 repo 改名或轉移，要同步修改這個網址，以及 `scripts/purge.mjs` 內的網址。 |
-| `scripts/purge.mjs` | 叫 jsDelivr 清除 `dist/bookmarklet-full.js` 的舊檔案。目的：push 之後一分鐘內，載入器就會執行新版本，而不是最多 12 小時後。 |
+| `scripts/purge.mjs` | 叫 jsDelivr 清除 `dist/bookmarklet-full.js` 的舊檔案。目的：push 之後幾分鐘內，載入器就會執行新版本，而不是最多 12 小時後。 |
 | `src/core/progressive.js` | 把分段式 MP4 整理成有完整索引的一般 MP4。目的：令播放器可以跳轉到指定時間。 |
 | `tests/core.test.mjs` | 單元測試：播放清單解析、解密、重試和合併。 |
 | `tests/e2e/` | 端對端測試：用 ffmpeg 產生 8 種測試影片，再用 Chromium 模擬 Android 手機（Pixel 7）執行書籤，並用 ffprobe 檢查下載回來的檔案。 |
