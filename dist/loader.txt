@@ -1,1 +1,1 @@
-（dist/bookmarklet-full.js 未 commit：請 commit 之後再執行一次 npm run build）
+javascript:(function(){if(window.__svdPanel)return __svdPanel.show();function f(){alert('vdl: \u8f09\u5165\u4e0d\u5230\u4e0b\u8f09\u5668\uff08\u7db2\u7ad9\u7981\u6b62\u6216\u7db2\u7d61\u554f\u984c\uff09')}try{var s=document.createElement('script');s.src='https://cdn.jsdelivr.net/gh/loyingwai/mobile-video-downloader@520e4fb1b735b642f2fa34bf110f5f9d321ea067/dist/bookmarklet-full.js';s.onerror=f;document.documentElement.appendChild(s)}catch(e){f()}})()
