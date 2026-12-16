@@ -3,6 +3,7 @@
 // like a real site that loads video from a CDN.
 import http from 'node:http';
 import { readFile, mkdir, rm, stat } from 'node:fs/promises';
+import { openSync, readSync, fstatSync, closeSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
@@ -125,7 +126,7 @@ await context.addInitScript(() => {
 let cdnRequests = 0;
 let loaderRequests = 0;
 await context.route('https://cdn.jsdelivr.net/**', async (route) => {
-  const isLoader = /\/gh\/loyingwai\/mobile-video-downloader@[0-9a-f]{40}\/dist\/bookmarklet-full\.js$/.test(route.request().url());
+  const isLoader = /\/gh\/loyingwai\/mobile-video-downloader\/dist\/bookmarklet-full\.js\?t=\d+$/.test(route.request().url());
   if (isLoader) loaderRequests++;
   else cdnRequests++;
   const body = await readFile(path.join(root, isLoader ? 'dist/bookmarklet-full.js' : 'node_modules/mux.js/dist/mux-mp4.min.js'));
@@ -157,6 +158,27 @@ function headerDurations(buf) {
   return out;
 }
 
+// The top-level boxes of an MP4 file. A regular MP4 is ftyp, moov, mdat; a file with moof
+// boxes is a fragmented MP4, which some players (for example MX Player) cannot seek in.
+function topBoxes(file) {
+  const fd = openSync(file, 'r');
+  const head = Buffer.alloc(16);
+  const types = [];
+  try {
+    for (let p = 0, size = fstatSync(fd).size; p + 8 <= size; ) {
+      readSync(fd, head, 0, 16, p);
+      let len = head.readUInt32BE(0);
+      if (len === 1) len = Number(head.readBigUInt64BE(8));
+      if (len < 8) break;
+      types.push(head.toString('latin1', 4, 8));
+      p += len;
+    }
+  } finally {
+    closeSync(fd);
+  }
+  return types;
+}
+
 function probe(file) {
   const json = JSON.parse(
     execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration:stream=codec_type,width,height', '-of', 'json', file]).toString(),
@@ -165,12 +187,13 @@ function probe(file) {
   const duration = Number(json.format.duration);
   // A header length that differs from the real length counts as an error, like a decode error.
   const badHeaders = /\.(mp4|m4a)$/.test(file)
-    ? headerDurations(execFileSync('head', ['-c', '65536', file])).filter(([, d]) => !(Math.abs(d - duration) <= 1))
+    ? headerDurations(execFileSync('head', ['-c', '8388608', file], { maxBuffer: 16 << 20 })).filter(([, d]) => !(Math.abs(d - duration) <= 1))
     : [];
+  if (/\.(mp4|m4a)$/.test(file) && topBoxes(file).includes('moof')) badHeaders.push(['fragmented MP4 (no seek index)', NaN]);
   return {
     duration,
     streams: json.streams.map((s) => (s.codec_type === 'video' ? `video ${s.width}x${s.height}` : s.codec_type)).sort(),
-    decodeErrors: [errors.trim(), ...badHeaders.map(([box, d]) => `${box} says ${d.toFixed(1)} s`)].filter(Boolean).join('; '),
+    decodeErrors: [errors.trim(), ...badHeaders.map(([box, d]) => (Number.isNaN(d) ? box : `${box} says ${d.toFixed(1)} s`))].filter(Boolean).join('; '),
   };
 }
 

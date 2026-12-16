@@ -3,6 +3,7 @@
 
 import { parsePlaylist, buildIv, guessContainer } from './m3u8.js';
 import { transmuxTsToMp4, sameBytes, setMp4Duration } from './mp4.js';
+import { fragmentedToProgressive } from './progressive.js';
 
 export class DownloadError extends Error {}
 
@@ -260,10 +261,20 @@ export class MediaDownloader {
  */
 export function assemble({ items, container }, { wantMp4 = true, Transmuxer = null, isAudio = false, onLog = () => {} } = {}) {
   if (!items.length) throw new DownloadError('沒有下載到任何片段，所以沒有檔案可以儲存。');
-  const mp4 = (parts, duration) =>
-    isAudio
+  let warnedSeek = false;
+  const mp4 = (fragmentedParts, duration) => {
+    // Rewrite the fragmented MP4 as a regular MP4 with an index, so that players can jump to any time.
+    let parts = fragmentedParts;
+    try {
+      parts = fragmentedToProgressive(fragmentedParts);
+    } catch (err) {
+      if (!warnedSeek) onLog(`工具未能為影片建立跳轉索引（${err.message}），所以部分播放器可能不能跳轉到指定時間，但是影片仍然可以播放。`);
+      warnedSeek = true;
+    }
+    return isAudio
       ? { blob: new Blob(parts, { type: 'audio/mp4' }), ext: 'm4a', duration }
       : { blob: new Blob(parts, { type: 'video/mp4' }), ext: 'mp4', duration };
+  };
   const total = items.reduce((sum, i) => sum + (i.segment.duration || 0), 0);
 
   if (container === 'fmp4') {
