@@ -68,16 +68,6 @@ export function sameBytes(a, b) {
   return true;
 }
 
-/** Split items at every EXT-X-DISCONTINUITY. */
-function sections(items) {
-  const out = [];
-  for (const item of items) {
-    if (!out.length || (item.segment.discontinuity && out[out.length - 1].length)) out.push([]);
-    out[out.length - 1].push(item);
-  }
-  return out;
-}
-
 function newTransmuxer(Transmuxer, startSeconds, sink) {
   const t = new Transmuxer({
     remux: true,
@@ -103,58 +93,93 @@ function initOf(section, Transmuxer) {
 }
 
 /**
- * items: [{ data: Uint8Array, segment: { duration, discontinuity } }] in playback order.
- * Transmuxer: mux.js's mp4 Transmuxer class.
+ * Converts MPEG-TS segments into regular MP4 files, one segment at a time:
  *
- * An MP4 file stores the codec settings (resolution, profile, audio sample rate) once,
- * at the start. Inserted ads often use other settings than the main video, so a single
- * MP4 would play the ad and then break. So consecutive sections with the same settings
- * become one MP4 file, and each change of settings starts a new file.
+ *   const conv = new TsToMp4(Transmuxer, makeWriter);
+ *   await conv.push({ data, segment }); // in playback order
+ *   const files = await conv.finish();  // [{ blob, duration }] or null
  *
- * Returns [{ parts: Uint8Array[] (init segment first), duration }] — one entry per
- * output file — or null when the conversion lost data (for example HEVC video, which
- * mux.js cannot read).
+ * makeWriter(): returns a new ProgressiveWriter (see progressive.js) for each output file.
+ *
+ * An MP4 file stores the codec settings (resolution, profile, audio sample rate) once.
+ * Inserted ads often use other settings than the main video, so a single MP4 would play
+ * the ad and then break. So consecutive sections (parts between EXT-X-DISCONTINUITY tags)
+ * with the same settings become one file, and each change of settings starts a new file.
+ *
+ * finish() returns null when the conversion lost data (for example HEVC video, which
+ * mux.js cannot read); the caller then keeps the TS file.
  */
-export function transmuxTsToMp4(items, Transmuxer) {
-  // Pass 1: find the codec settings of every section and group equal neighbours.
-  const groups = [];
-  for (const section of sections(items)) {
-    const init = initOf(section, Transmuxer);
-    const last = groups[groups.length - 1];
-    if (last && (!init || sameBytes(init, last.init))) last.sections.push(section);
-    else groups.push({ init, sections: [section] });
+export class TsToMp4 {
+  constructor(Transmuxer, makeWriter) {
+    this.Transmuxer = Transmuxer;
+    this.makeWriter = makeWriter;
+    this.group = null; // { init, writer, elapsed, started }
+    this.files = [];
+    this.writers = [];
+    this.transmuxer = null;
+    this.outputs = [];
+    this.inputBytes = 0;
+    this.outputBytes = 0;
   }
 
-  // Pass 2: convert each group into one file. After an EXT-X-DISCONTINUITY the TS
-  // timestamps restart, and mux.js only reads the start time when it first sees the
-  // tracks, so each section gets its own transmuxer, placed after the previous one.
-  let inputBytes = 0;
-  let outputBytes = 0;
-  const files = [];
-  for (const group of groups) {
-    const parts = [];
-    let init = null;
-    let elapsed = 0;
-    for (const section of group.sections) {
-      const t = newTransmuxer(Transmuxer, elapsed, (out) => {
-        if (!init && out.initSegment && out.initSegment.byteLength) init = out.initSegment;
-        if (out.data && out.data.byteLength) parts.push(new Uint8Array(out.data));
-      });
-      for (const item of section) {
-        t.push(item.data);
-        t.flush();
-        elapsed += item.segment.duration || 0;
-        inputBytes += item.data.byteLength;
+  async push(item) {
+    if (!this.transmuxer || item.segment.discontinuity) {
+      // A new section: read its codec settings from its first segment.
+      const init = initOf([item], this.Transmuxer);
+      if (!this.group || (init && !sameBytes(init, this.group.init))) {
+        await this.closeGroup();
+        const writer = await this.makeWriter();
+        this.writers.push(writer);
+        this.group = { init, writer, elapsed: 0, started: false };
+      }
+      // After EXT-X-DISCONTINUITY the TS timestamps restart, and mux.js only reads the
+      // start time when it first sees the tracks, so each section gets its own
+      // transmuxer, placed after the previous section of the same file.
+      this.transmuxer = newTransmuxer(this.Transmuxer, this.group.elapsed, (out) => this.outputs.push(out));
+    }
+    this.transmuxer.push(item.data);
+    this.transmuxer.flush();
+    this.inputBytes += item.data.byteLength;
+    const group = this.group;
+    for (const out of this.outputs.splice(0)) {
+      if (!group.started && out.initSegment && out.initSegment.byteLength) {
+        group.writer.start(out.initSegment);
+        group.started = true;
+      }
+      if (group.started && out.data && out.data.byteLength) {
+        this.outputBytes += out.data.byteLength;
+        await group.writer.add(new Uint8Array(out.data));
       }
     }
-    if (!init || !parts.length) continue;
-    outputBytes += parts.reduce((sum, p) => sum + p.byteLength, 0);
-    files.push({ parts: [setMp4Duration(init, elapsed), ...parts], duration: elapsed });
+    group.elapsed += item.segment.duration || 0;
   }
 
-  if (!files.length) return null;
-  // TS packets carry about 2–10% overhead. If the MP4 is much smaller than the TS,
-  // a track was dropped, so the caller keeps the TS file instead.
-  if (outputBytes < inputBytes * 0.6) return null;
-  return files;
+  async closeGroup() {
+    const group = this.group;
+    this.group = null;
+    if (!group) return;
+    if (!group.started || !group.writer.samples) {
+      await group.writer.discard();
+      return;
+    }
+    const blob = await group.writer.finish('video/mp4');
+    this.files.push({ blob, duration: group.elapsed });
+  }
+
+  async finish() {
+    await this.closeGroup();
+    // TS packets carry about 2–10% overhead. If the MP4 is much smaller than the TS,
+    // a track was dropped, so the caller keeps the TS file instead.
+    if (!this.files.length || this.outputBytes < this.inputBytes * 0.6) {
+      await this.discard();
+      return null;
+    }
+    return this.files;
+  }
+
+  /** Deletes every file this conversion wrote, for example after an error. */
+  async discard() {
+    for (const w of this.writers) await w.discard();
+    this.files = [];
+  }
 }

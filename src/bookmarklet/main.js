@@ -3,6 +3,7 @@
 import { StreamDetector, fileTypeFor } from './detect.js';
 import { STYLE } from './style.js';
 import { createPageFetcher, loadPlaylist, MediaDownloader, assemble, shortUrl } from '../core/engine.js';
+import { chooseSpools, removeSpools } from '../core/spool.js';
 import { guessContainer } from '../core/m3u8.js';
 // "mux-loader" is mux-bundled.js in the full build and mux-cdn.js in the lite build.
 import { loadTransmuxer, MUX_SOURCE } from 'mux-loader';
@@ -62,6 +63,9 @@ const utf8 = new TextEncoder();
 function safeFileName(name) {
   const cleaned = String(name || '')
     .replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ')
+    // Chrome refuses to share a file whose name contains ".." (for example a title that ends in "...").
+    .replace(/\.{2,}/g, '.')
+    .replace(/…/g, '')
     .replace(/\s+/g, ' ')
     .trim();
   let out = '';
@@ -80,7 +84,12 @@ function timeStamp() {
 }
 
 /** Share a finished file to another app (Files, Google Drive …) with Android's share sheet. */
+// Chrome on Android refuses to share a file larger than 50 MB
+// (MAX_SHARED_FILE_BYTES in Chromium's ShareServiceImpl.java).
+const MAX_SHARE_BYTES = 50 * 1024 * 1024;
+
 function shareableFile(f) {
+  if (f.blob.size > MAX_SHARE_BYTES) return null;
   try {
     const file = new File([f.blob], f.name, { type: f.blob.type });
     return navigator.canShare && navigator.canShare({ files: [file] }) ? file : null;
@@ -350,7 +359,7 @@ class Panel {
           facts.map(([k, v]) => [h('dt', {}, k), h('dd', {}, v)]),
         ),
         estimate && estimate > 1.5 * 1024 ** 3
-          ? h('p', { class: 'warn' }, '⚠️ 這條影片超過 1.5 GB。手機記憶體可能不足，令分頁當機。建議選較低的畫質。')
+          ? h('p', { class: 'warn' }, `⚠️ 這條影片超過 1.5 GB。工具會把影片暫存在手機的儲存空間，所以手機要有至少 ${formatBytes(estimate * 2.2)} 可用空間；如果空間不足，請選較低的畫質。`)
           : null,
         audioSelect
           ? h(
@@ -375,6 +384,7 @@ class Panel {
                 media,
                 label,
                 height,
+                estimate,
                 audio: audioOptions[audioIndex] || null,
                 wantMp4: mp4Box.checked,
                 concurrency: Number(concurrency.value),
@@ -389,8 +399,8 @@ class Panel {
   }
 
   // ---------- View 4: progress ----------
-  async startDownload({ videoUrl, media, label, height, audio, wantMp4, concurrency, back }) {
-    this.releaseFiles();
+  async startDownload({ videoUrl, media, label, height, estimate, audio, wantMp4, concurrency, back }) {
+    await this.releaseFiles();
     this.view = 'progress';
     const live = !media.endList;
     const bar = h('div', { class: 'bar-fill' });
@@ -444,8 +454,13 @@ class Panel {
       stats.textContent = `${total ? `已下載 ${done} / ${total} 段` : `已錄得 ${done} 段`} · ${formatBytes(bytes)} · ${formatBytes(Math.max(0, speed))}/s`;
     };
 
+    // Write the download to the phone's storage instead of keeping it in memory (see spool.js).
+    const spools = await chooseSpools(estimate, addLog);
+    if (!spools.onDisk) addLog(`${spools.reason}，所以工具會把影片放在記憶體。影片很長時，Chrome 有可能儲存失敗；請改用一般分頁，或者揀較低的畫質。`);
+
     const downloaders = [];
     const videoDl = new MediaDownloader({
+      spool: await spools.makeSpool('', 'video'),
       fetcher: this.fetcher,
       playlistUrl: videoUrl,
       media,
@@ -464,6 +479,7 @@ class Panel {
         const loaded = await loadPlaylist(audio.uri, this.fetcher);
         if (loaded.playlist.type === 'media') {
           audioDl = new MediaDownloader({
+            spool: await spools.makeSpool('', 'audio'),
             fetcher: this.fetcher,
             playlistUrl: loaded.url,
             media: loaded.playlist,
@@ -499,10 +515,12 @@ class Panel {
       const Transmuxer = await muxPromise;
       const files = [];
       const name = (list, i, kind) => `${base}${kind}${list.length > 1 ? `_part${i + 1}` : ''}`;
-      const videos = assemble(videoResult, { wantMp4, Transmuxer, onLog: addLog });
+      const stage = (text) => (stats.textContent = text);
+      const options = { wantMp4, Transmuxer, onLog: addLog, makeSpool: spools.makeSpool, onStage: stage };
+      const videos = await assemble(videoResult, options);
       videos.forEach((v, i) => files.push({ ...v, name: `${name(videos, i, audioResult ? '_video' : '')}.${v.ext}` }));
       if (audioResult) {
-        const audios = assemble(audioResult, { wantMp4, Transmuxer, isAudio: true, onLog: addLog });
+        const audios = await assemble(audioResult, { ...options, isAudio: true });
         audios.forEach((a, i) => files.push({ ...a, name: `${name(audios, i, '_audio')}.${a.ext}` }));
       }
       if (files.length > (audioResult ? 2 : 1)) {
@@ -515,6 +533,7 @@ class Panel {
     } catch (err) {
       this.active = null;
       downloaders.forEach((d) => d.cancel());
+      removeSpools();
       this.showError(`下載失敗：${err.message}`, back || (() => this.renderList()), log);
     } finally {
       try {
@@ -525,7 +544,7 @@ class Panel {
 
   // ---------- Direct video files (.mp4 etc.) ----------
   async openFile(url) {
-    this.releaseFiles();
+    await this.releaseFiles();
     this.view = 'progress';
     const stats = h('p', { class: 'stats' }, '準備中…');
     const bar = h('div', { class: 'bar-fill' });
@@ -543,21 +562,23 @@ class Panel {
     try {
       const res = await this.fetcher(url, { signal: controller.signal });
       const total = Number(res.headers.get('content-length')) || 0;
+      const { ext, mime } = fileTypeFor(res.url || url, res.headers.get('content-type'));
+      const spools = await chooseSpools(total || null);
+      const spool = await spools.makeSpool(mime, 'file');
       const reader = res.body.getReader();
-      const chunks = [];
       let bytes = 0;
       for (;;) {
         const { done, value } = await reader.read();
         if (done) break;
-        chunks.push(value);
+        await spool.append(value);
         bytes += value.byteLength;
         if (total) bar.style.width = `${((bytes / total) * 100).toFixed(1)}%`;
         stats.textContent = `${formatBytes(bytes)}${total ? ` / ${formatBytes(total)}` : ''}`;
       }
-      const { ext, mime } = fileTypeFor(res.url || url, res.headers.get('content-type'));
-      const blob = new Blob(chunks, { type: mime });
+      const blob = await spool.close();
       this.renderDone([{ blob, ext, name: `${name}.${ext}` }]);
     } catch (err) {
+      removeSpools();
       this.showError(
         `工具下載不到這個影片檔：${err.message}。你可以嘗試在新分頁開啟影片網址，然後用 Chrome 選單的「下載」。`,
         () => this.renderList(),
@@ -566,8 +587,10 @@ class Panel {
   }
 
   /** Free the memory of finished files. Called when the panel closes or a new download starts. */
-  releaseFiles() {
+  /** Frees the saved files: their blob: URLs and the temporary files on the phone's storage. */
+  async releaseFiles() {
     for (const url of this.savedUrls.splice(0)) URL.revokeObjectURL(url);
+    await removeSpools();
   }
 
   // ---------- View 5: done ----------
@@ -598,7 +621,10 @@ class Panel {
               shareMsg.textContent = '已經把影片交給你選擇的 App。請在那個 App 確認影片已經儲存。';
             } catch (err) {
               if (err && err.name === 'AbortError') return; // the user closed the share sheet
-              shareMsg.textContent = `分享失敗：${err && err.message ? err.message : err}`;
+              shareMsg.textContent =
+                err && err.name === 'NotAllowedError'
+                  ? `Chrome 拒絕分享這個檔案（${err.message}）。如果你按了按鈕之後隔了一段時間 Chrome 才處理，請再按一次「分享到其他 App」。`
+                  : `分享失敗：${err && err.message ? err.message : err}`;
             }
           },
         },
@@ -606,6 +632,7 @@ class Panel {
       );
     });
     const canShare = shareButtons.some(Boolean);
+    const tooBigToShare = files.some((f) => f.blob.size > MAX_SHARE_BYTES);
     this.frame('完成', [
       h('p', {}, '下載完成。工具已經請 Chrome 儲存下面的檔案。'),
       h('p', { class: 'warn' }, '⚠️ 如果 Chrome 底部彈出「下載檔案？」的提示，請按「下載」，否則檔案不會儲存。'),
@@ -620,6 +647,9 @@ class Panel {
         ),
       ),
       shareMsg,
+      tooBigToShare
+        ? h('p', { class: 'hint' }, '大於 50 MB 的檔案沒有「分享到其他 App」按鈕，因為 Android 的 Chrome 不准許網頁分享大於 50 MB 的檔案。')
+        : null,
       h(
         'p',
         { class: 'hint' },

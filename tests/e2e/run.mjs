@@ -273,6 +273,14 @@ async function downloadAll(p, count, startLabel = '開始下載', beforeWait) {
 
 const near = (a, b, tol = 0.6) => Math.abs(a - b) <= tol;
 
+// The tool's temporary files in the page's private storage (OPFS); see src/core/spool.js.
+const tempFiles = (p) =>
+  p.evaluate(async () => {
+    const names = [];
+    for await (const name of (await navigator.storage.getDirectory()).keys()) if (name.startsWith('vdl-')) names.push(name);
+    return names;
+  });
+
 // --- Detection ---
 {
   const p = await openPanel();
@@ -309,6 +317,13 @@ const near = (a, b, tol = 0.6) => Math.abs(a - b) <= tol;
   await checkRendered(p, 'done');
   await p.screenshot({ path: path.join(outDir, 'panel-done.png') });
   check('a site that cancels link clicks does not block the download', (await p.evaluate(() => window.blockedClicks || 0)) === 0);
+  const stored = await tempFiles(p);
+  const doneText = await p.locator('#svd-host .panel').innerText();
+  check(
+    'the download is written to the phone storage, not kept in memory',
+    stored.length >= 1 && !doneText.includes('放在記憶體'),
+    `${stored.length} temporary files: ${stored.join(', ')}`,
+  );
 
   // Wait past the old 10-minute limit is not practical, so check the blob: URL is still
   // readable later and that the "儲存檔案" button saves the same file again.
@@ -332,7 +347,38 @@ const near = (a, b, tol = 0.6) => Math.abs(a - b) <= tol;
   p.once('dialog', (dlg) => dlg.accept());
   await p.locator('#svd-host button[title="關閉"]').click();
   const freed = await p.evaluate((u) => fetch(u).then(() => false, () => true), href);
-  check('closing the panel asks first and frees the downloaded video', freed);
+  await p.waitForTimeout(300);
+  const left = await tempFiles(p);
+  check('closing the panel asks first, frees the video and deletes the temporary files', freed && left.length === 0, `left: ${left.join(', ')}`);
+  await p.close();
+}
+
+// --- Without the phone storage (like an incognito tab with a tiny quota): keep the download in memory ---
+{
+  const p = await context.newPage();
+  await p.addInitScript(() => {
+    delete StorageManager.prototype.getDirectory;
+  });
+  await p.goto(`${PAGE}/`);
+  await p.evaluate(() => window.ready);
+  // A title with "..." used to make Chrome refuse to share the file ("Permission denied").
+  await p.evaluate(() => {
+    document.title = '第一集...預告';
+  });
+  await p.evaluate((u) => {
+    location.href = u;
+  }, bookmarklet);
+  await p.locator('#svd-host .panel').waitFor();
+  await loadUrl(p, `${CDN}/aes/index.m3u8`);
+  const [file] = await downloadAll(p, 1);
+  const info = file && probe(file);
+  const text = await p.locator('#svd-host .panel').innerText();
+  check(
+    'without the phone storage, the download stays in memory and still works',
+    file?.endsWith('.mp4') && near(info.duration, 12) && !info.decodeErrors && text.includes('放在記憶體'),
+    file && `${path.basename(file)} ${JSON.stringify(info)}`,
+  );
+  check('a title with "..." gives a file name without ".."', !path.basename(file || '').includes('..') && /^第一集\.預告/.test(path.basename(file || '')), path.basename(file || ''));
   await p.close();
 }
 

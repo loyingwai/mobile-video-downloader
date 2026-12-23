@@ -6,9 +6,8 @@
 // to a chosen time. A regular MP4 lists the size, time and keyframe flag of every sample
 // in moov, so every player can seek.
 //
-// The sample data is not copied: the output refers to subarrays of the input parts.
-// Throws when the input has a layout this code does not handle; the caller then keeps
-// the fragmented MP4.
+// The sample data is written to a spool (see spool.js) fragment by fragment, so the
+// whole video never has to be in memory.
 
 const TKHD_DURATION = [20, 28]; // byte offset in the box body for version 0 / version 1
 const HEADER_DURATION = [16, 24]; // mvhd and mdhd
@@ -346,52 +345,71 @@ function buildMoov(init, info, offsetsByTrack, useCo64) {
 }
 
 /**
- * parts: [init, ...fragments] (Uint8Arrays), as joined into a fragmented MP4.
- * Returns the parts of a regular MP4, ready for new Blob(parts).
+ * Writes a regular MP4 piece by piece: the sample data goes into a spool as each
+ * fragment arrives, and the index (moov) is written last, after the data.
+ * A moov at the end is valid MP4; players on a phone read the local file's end at once.
+ *
+ *   const w = new ProgressiveWriter(spool);
+ *   w.start(initSegment);
+ *   await w.add(fragmentBytes); // moof + mdat pairs, any number of times
+ *   const blob = await w.finish('video/mp4');
+ *
+ * add() throws when the fragments have a layout this code does not handle.
  */
-export function fragmentedToProgressive(parts) {
-  const [init, ...fragments] = parts;
-  const info = readInit(init);
-  for (const t of info.tracks.values()) t.raw = { stsd: init.slice(t.boxes.stsd.start, t.boxes.stsd.end) };
+export class ProgressiveWriter {
+  constructor(spool) {
+    this.spool = spool;
+    this.info = null;
+    this.init = null;
+    this.dataBytes = 0;
+  }
 
-  const order = []; // every chunk in file order: { track, chunk }
-  for (const part of fragments) {
+  start(init) {
+    this.init = init;
+    this.info = readInit(init);
+    for (const t of this.info.tracks.values()) t.raw = { stsd: init.slice(t.boxes.stsd.start, t.boxes.stsd.end) };
+  }
+
+  async add(part) {
+    if (!this.info) throw new Error('no init segment');
     for (const b of children(part)) {
       if (b.type !== 'moof') continue;
-      const before = new Map([...info.tracks.values()].map((t) => [t.id, t.chunks.length]));
-      readFragment(part, b, info.tracks);
-      for (const t of info.tracks.values()) {
-        for (let i = before.get(t.id); i < t.chunks.length; i++) order.push({ track: t, chunk: t.chunks[i] });
+      const before = new Map([...this.info.tracks.values()].map((t) => [t.id, t.chunks.length]));
+      readFragment(part, b, this.info.tracks);
+      for (const t of this.info.tracks.values()) {
+        for (let i = before.get(t.id); i < t.chunks.length; i++) {
+          const chunk = t.chunks[i];
+          chunk.offset = this.dataBytes; // position inside the mdat payload
+          await this.spool.append(chunk.data);
+          this.dataBytes += chunk.data.byteLength;
+          chunk.data = null; // the bytes are in the spool now
+        }
       }
     }
   }
-  if (!order.length) throw new Error('no samples');
 
-  const ftyp = box('ftyp', ascii('isom'), u32(512), ascii('isom'), ascii('iso2'), ascii('avc1'), ascii('mp41'));
-  const dataBytes = order.reduce((n, o) => n + o.chunk.data.byteLength, 0);
-  const useCo64 = dataBytes > 0xffffffff - 64 * 1024 * 1024;
-  const mdatHeader = dataBytes + 8 > 0xffffffff ? 16 : 8;
+  get samples() {
+    return this.info ? [...this.info.tracks.values()].reduce((n, t) => n + t.sizes.length, 0) : 0;
+  }
 
-  // The chunk offsets depend on the size of moov, and the size of moov does not depend on
-  // the offset values, so build moov once with zero offsets to learn its size.
-  const offsets = (start) => {
-    const byTrack = new Map([...info.tracks.keys()].map((id) => [id, []]));
-    let pos = start;
-    for (const o of order) {
-      byTrack.get(o.track.id).push(pos);
-      pos += o.chunk.data.byteLength;
-    }
-    return byTrack;
-  };
-  const moovSize = buildMoov(init, info, offsets(0), useCo64).byteLength;
-  const moov = buildMoov(init, info, offsets(ftyp.byteLength + moovSize + mdatHeader), useCo64);
-
-  const mdat = new Uint8Array(mdatHeader);
-  const dv = view(mdat);
-  if (mdatHeader === 16) {
+  async finish(type) {
+    if (!this.samples) throw new Error('no samples');
+    const ftyp = box('ftyp', ascii('isom'), u32(512), ascii('isom'), ascii('iso2'), ascii('avc1'), ascii('mp41'));
+    // Always a 64-bit mdat header, so the size can be any value.
+    const mdat = new Uint8Array(16);
+    const dv = view(mdat);
     dv.setUint32(0, 1);
-    dv.setBigUint64(8, BigInt(dataBytes + 16));
-  } else dv.setUint32(0, dataBytes + 8);
-  mdat.set(ascii('mdat'), 4);
-  return [ftyp, moov, mdat, ...order.map((o) => o.chunk.data)];
+    mdat.set(ascii('mdat'), 4);
+    dv.setBigUint64(8, BigInt(this.dataBytes + 16));
+    const base = ftyp.byteLength + 16;
+    const useCo64 = base + this.dataBytes > 0xffffffff;
+    const offsets = new Map([...this.info.tracks.values()].map((t) => [t.id, t.chunks.map((c) => base + c.offset)]));
+    const moov = buildMoov(this.init, this.info, offsets, useCo64);
+    const payload = await this.spool.close();
+    return new Blob([ftyp, mdat, payload, moov], { type });
+  }
+
+  async discard() {
+    await this.spool.remove();
+  }
 }

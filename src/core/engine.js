@@ -2,8 +2,9 @@
 // records live streams, and assembles the result into one file.
 
 import { parsePlaylist, buildIv, guessContainer } from './m3u8.js';
-import { transmuxTsToMp4, sameBytes, setMp4Duration } from './mp4.js';
-import { fragmentedToProgressive } from './progressive.js';
+import { TsToMp4, sameBytes, setMp4Duration } from './mp4.js';
+import { ProgressiveWriter } from './progressive.js';
+import { MemorySpool } from './spool.js';
 
 export class DownloadError extends Error {}
 
@@ -100,8 +101,10 @@ const sleep = (ms, signal) =>
  * For a VOD playlist, download() resolves when every segment is downloaded.
  * For a live playlist, download() keeps polling until stop() is called.
  */
+const MAX_WAITING_BYTES = 48 * 1024 * 1024;
+
 export class MediaDownloader {
-  constructor({ fetcher, playlistUrl, media, concurrency = 6, retries = 3, onProgress = () => {}, onLog = () => {} }) {
+  constructor({ fetcher, playlistUrl, media, concurrency = 6, retries = 3, onProgress = () => {}, onLog = () => {}, spool = null }) {
     this.fetcher = fetcher;
     this.playlistUrl = playlistUrl;
     this.media = media;
@@ -113,7 +116,19 @@ export class MediaDownloader {
     this.stopRequested = false;
     this.keyCache = new Map();
     this.initCache = new Map();
-    this.results = new Map(); // seq -> { data, segment }
+    // Finished segments are written to the spool in playback order and then dropped from
+    // memory, so memory holds only the segments that finished ahead of an earlier one.
+    this.spool = spool || new MemorySpool();
+    this.scheduled = new Set(); // seq of every segment handed to the pool
+    this.order = []; // seq in playback order
+    this.finished = new Map(); // seq -> { data, init, segment }, or null for a skipped segment
+    this.flushed = 0; // how many entries of this.order are already written
+    this.entries = []; // { offset, length, segment, init } for every written segment
+    this.offset = 0;
+    this.writing = Promise.resolve();
+    this.writeError = null;
+    this.waitingBytes = 0; // downloaded but not yet written
+    this.done = 0;
     this.bytes = 0;
     this.failed = 0;
     this.live = !media.endList;
@@ -182,7 +197,7 @@ export class MediaDownloader {
 
   report() {
     this.onProgress({
-      done: this.results.size,
+      done: this.done,
       total: this.live ? null : this.media.segments.length,
       bytes: this.bytes,
       live: this.live,
@@ -190,28 +205,63 @@ export class MediaDownloader {
     });
   }
 
+  /** Write finished segments to the spool, in playback order, without waiting for later ones. */
+  queueWrite() {
+    this.writing = this.writing.then(async () => {
+      while (this.flushed < this.order.length && this.finished.has(this.order[this.flushed])) {
+        const seq = this.order[this.flushed];
+        const item = this.finished.get(seq);
+        this.finished.delete(seq);
+        this.flushed++;
+        if (!item) continue;
+        this.waitingBytes -= item.data.byteLength;
+        if (this.writeError) continue;
+        try {
+          await this.spool.append(item.data);
+        } catch (err) {
+          this.writeError = new DownloadError(err.message);
+          this.controller.abort();
+          continue;
+        }
+        this.entries.push({ offset: this.offset, length: item.data.byteLength, segment: item.segment, init: item.init });
+        this.offset += item.data.byteLength;
+      }
+    });
+  }
+
   async downloadBatch(segments) {
+    const todo = segments.filter((s) => !this.scheduled.has(s.seq));
+    for (const s of todo) {
+      this.scheduled.add(s.seq);
+      this.order.push(s.seq);
+    }
     await runPool(
-      segments,
+      todo,
       this.concurrency,
       async (segment) => {
-        if (this.results.has(segment.seq)) return;
+        // When the phone writes slower than the network delivers, wait for the writes,
+        // so that memory never holds more than about MAX_WAITING_BYTES of the video.
+        while (this.waitingBytes > MAX_WAITING_BYTES && !this.controller.signal.aborted) await this.writing;
         try {
           const result = await this.fetchSegment(segment);
-          this.results.set(segment.seq, { ...result, segment });
+          this.finished.set(segment.seq, { ...result, segment });
+          this.waitingBytes += result.data.byteLength;
           this.bytes += result.data.byteLength;
+          this.done++;
         } catch (err) {
           if (this.controller.signal.aborted) return;
           // A live stream can drop a segment from the server before we fetch it.
           // Skip that segment instead of stopping the recording.
           if (this.live && !(err instanceof DownloadError && /加密|金鑰/.test(err.message))) {
             this.failed++;
+            this.finished.set(segment.seq, null);
             this.onLog(`跳過了一段下載失敗的片段（序號 ${segment.seq}）：${err.message}`);
           } else {
             this.controller.abort();
             throw err;
           }
         }
+        this.queueWrite();
         this.report();
       },
       this.controller.signal,
@@ -225,7 +275,7 @@ export class MediaDownloader {
     } else {
       let media = this.media;
       while (!this.stopRequested) {
-        await this.downloadBatch(media.segments.filter((s) => !this.results.has(s.seq)));
+        await this.downloadBatch(media.segments);
         if (media.endList || this.stopRequested) break;
         await sleep(Math.max(1, media.targetDuration / 2) * 1000, this.controller.signal);
         if (this.stopRequested) break;
@@ -238,75 +288,124 @@ export class MediaDownloader {
         }
       }
     }
-    if (this.controller.signal.aborted) throw new DownloadError('下載已取消。');
-    return this.collect();
+    await this.writing;
+    if (this.writeError) {
+      await this.spool.remove();
+      throw this.writeError;
+    }
+    if (this.controller.signal.aborted) {
+      await this.spool.remove();
+      throw new DownloadError('下載已取消。');
+    }
+    return this.collect(await this.spool.close());
   }
 
-  /** Return downloaded pieces in playback order. */
-  collect() {
-    const items = [...this.results.values()].sort((a, b) => a.segment.seq - b.segment.seq);
-    return { items, container: guessContainer(this.media) };
+  /**
+   * The download as one Blob (on disk when the spool is a DiskSpool) plus the position of
+   * every segment in it, in playback order.
+   */
+  collect(blob) {
+    const spool = this.spool;
+    return {
+      store: { blob, entries: this.entries, remove: () => spool.remove() },
+      container: guessContainer(this.media),
+    };
   }
 }
 
+/** Read one segment back from the download. */
+async function readEntry(store, entry) {
+  return new Uint8Array(await store.blob.slice(entry.offset, entry.offset + entry.length).arrayBuffer());
+}
+
 /**
- * Turn downloaded pieces into files.
+ * Turn the downloaded segments into files.
  * Returns an array of { blob, ext, duration }: usually one file, but a video whose
  * codec settings change midway (for example an inserted ad) becomes several files,
  * because one MP4 file can only hold one set of settings.
- * container: 'ts' | 'fmp4' | 'aac' | 'mp3'
+ * result: { store, container } from MediaDownloader.download(); container is 'ts' | 'fmp4' | 'aac' | 'mp3'.
  * wantMp4: convert MPEG-TS into MP4 (needed by most Android gallery apps).
  * Transmuxer: mux.js's Transmuxer class; without it, TS stays TS.
- * isAudio: the pieces belong to a separate audio track.
+ * isAudio: the segments belong to a separate audio track.
+ * makeSpool(type, label): where converted files are written (see spool.js); memory by default.
+ * onStage(text): reports progress of the conversion.
  */
-export function assemble({ items, container }, { wantMp4 = true, Transmuxer = null, isAudio = false, onLog = () => {} } = {}) {
-  if (!items.length) throw new DownloadError('沒有下載到任何片段，所以沒有檔案可以儲存。');
-  let warnedSeek = false;
-  const mp4 = (fragmentedParts, duration) => {
-    // Rewrite the fragmented MP4 as a regular MP4 with an index, so that players can jump to any time.
-    let parts = fragmentedParts;
-    try {
-      parts = fragmentedToProgressive(fragmentedParts);
-    } catch (err) {
-      if (!warnedSeek) onLog(`工具未能為影片建立跳轉索引（${err.message}），所以部分播放器可能不能跳轉到指定時間，但是影片仍然可以播放。`);
-      warnedSeek = true;
-    }
-    return isAudio
-      ? { blob: new Blob(parts, { type: 'audio/mp4' }), ext: 'm4a', duration }
-      : { blob: new Blob(parts, { type: 'video/mp4' }), ext: 'mp4', duration };
+export async function assemble(
+  { store, container },
+  { wantMp4 = true, Transmuxer = null, isAudio = false, onLog = () => {}, makeSpool = async (type) => new MemorySpool(type), onStage = () => {} } = {},
+) {
+  const { entries } = store;
+  if (!entries.length) throw new DownloadError('沒有下載到任何片段，所以沒有檔案可以儲存。');
+  const mime = isAudio ? 'audio/mp4' : 'video/mp4';
+  const ext = isAudio ? 'm4a' : 'mp4';
+  const total = entries.reduce((sum, e) => sum + (e.segment.duration || 0), 0);
+  const stage = (i) => {
+    if (i % 20 === 0) onStage(`正在整理影片檔案（${Math.round((i / entries.length) * 100)}%）…`);
   };
-  const total = items.reduce((sum, i) => sum + (i.segment.duration || 0), 0);
+  // The downloaded file itself, with another type. A Blob made of a Blob does not copy it.
+  const rawFile = (type, fileExt) => [{ blob: new Blob([store.blob], { type }), ext: fileExt, duration: total }];
 
   if (container === 'fmp4') {
     // A new EXT-X-MAP with different bytes means new codec settings: start a new file.
-    const files = [];
-    let current = null;
-    for (const item of items) {
-      if (item.init && (!current || !sameBytes(item.init.data, current.init))) {
-        current = { init: item.init.data, parts: [item.init.data], duration: 0 };
-        files.push(current);
-      }
-      if (!current) continue; // fMP4 media data without an init segment cannot play
-      current.parts.push(item.data);
-      current.duration += item.segment.duration || 0;
+    const groups = [];
+    for (const e of entries) {
+      const last = groups[groups.length - 1];
+      if (e.init && (!last || !sameBytes(e.init.data, last.init))) groups.push({ init: e.init.data, entries: [e], duration: 0 });
+      else if (last) last.entries.push(e);
+      else continue; // fMP4 media data without an init segment cannot play
+      groups[groups.length - 1].duration += e.segment.duration || 0;
     }
-    // Sites often write 0 or "unknown" as the length in the init segment, so write the real length.
-    return files.map((f) => mp4([setMp4Duration(f.parts[0], f.duration), ...f.parts.slice(1)], f.duration));
+    const files = [];
+    const writers = [];
+    try {
+      // Rewrite each group as a regular MP4 with an index, so that players can jump to any time.
+      let n = 0;
+      for (const g of groups) {
+        const writer = new ProgressiveWriter(await makeSpool('', 'mp4'));
+        writers.push(writer);
+        writer.start(g.init);
+        for (const e of g.entries) {
+          stage(n++);
+          await writer.add(await readEntry(store, e));
+        }
+        files.push({ blob: await writer.finish(mime), ext, duration: g.duration });
+      }
+      await store.remove();
+      return files;
+    } catch (err) {
+      for (const w of writers) await w.discard();
+      onLog(`工具未能為影片建立跳轉索引（${err.message}），所以部分播放器可能不能跳轉到指定時間，但是影片仍然可以播放。`);
+      // Keep the fragments as they are: the init segment (with the real length) and the media data.
+      return groups.map((g) => ({
+        blob: new Blob([setMp4Duration(g.init, g.duration), ...g.entries.map((e) => store.blob.slice(e.offset, e.offset + e.length))], { type: mime }),
+        ext,
+        duration: g.duration,
+      }));
+    }
   }
 
-  if (container === 'aac') return [{ blob: new Blob(items.map((i) => i.data), { type: 'audio/aac' }), ext: 'aac', duration: total }];
-  if (container === 'mp3') return [{ blob: new Blob(items.map((i) => i.data), { type: 'audio/mpeg' }), ext: 'mp3', duration: total }];
+  if (container === 'aac') return rawFile('audio/aac', 'aac');
+  if (container === 'mp3') return rawFile('audio/mpeg', 'mp3');
 
   if (wantMp4 && Transmuxer) {
+    const conv = new TsToMp4(Transmuxer, async () => new ProgressiveWriter(await makeSpool('', 'mp4')));
     try {
-      const files = transmuxTsToMp4(items, Transmuxer);
-      if (files) return files.map((f) => mp4(f.parts, f.duration));
-      onLog('轉換成 MP4 失敗，所以改為儲存原本的 TS 檔。');
+      for (let i = 0; i < entries.length; i++) {
+        stage(i);
+        await conv.push({ data: await readEntry(store, entries[i]), segment: entries[i].segment });
+      }
+      const files = await conv.finish();
+      if (files) {
+        await store.remove();
+        return files.map((f) => ({ blob: isAudio ? new Blob([f.blob], { type: mime }) : f.blob, ext, duration: f.duration }));
+      }
+      onLog('轉換成 MP4 失敗（例如影片是 HEVC 編碼，工具未能轉換），所以改為儲存原本的 TS 檔。TS 檔可以用 VLC 或 MX Player 播放。');
     } catch (err) {
-      onLog(`轉換成 MP4 失敗（${err.message}），所以改為儲存原本的 TS 檔。`);
+      await conv.discard();
+      onLog(`轉換成 MP4 失敗（${err.message}），所以改為儲存原本的 TS 檔。TS 檔可以用 VLC 或 MX Player 播放。`);
     }
   }
   // TS carries its codec settings inside the stream, so one TS file can hold an ad
   // and the main video even when their settings differ.
-  return [{ blob: new Blob(items.map((i) => i.data), { type: 'video/mp2t' }), ext: 'ts', duration: total }];
+  return rawFile('video/mp2t', 'ts');
 }
