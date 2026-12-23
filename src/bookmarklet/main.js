@@ -456,7 +456,7 @@ class Panel {
 
     // Write the download to the phone's storage instead of keeping it in memory (see spool.js).
     const spools = await chooseSpools(estimate, addLog);
-    if (!spools.onDisk) addLog(`${spools.reason}，所以工具會把影片放在記憶體。影片很長時，Chrome 有可能儲存失敗；請改用一般分頁，或者揀較低的畫質。`);
+    if (!spools.onDisk) addLog(`${spools.reason}，所以工具會把影片放在記憶體。影片很長時，Chrome 有可能儲存失敗；請改用一般分頁，或者選較低的畫質。`);
 
     const downloaders = [];
     const videoDl = new MediaDownloader({
